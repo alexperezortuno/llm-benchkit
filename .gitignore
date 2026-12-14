@@ -69,3 +69,4 @@ Thumbs.db
 tmp/
 temp/
 *.tmp
+tests/evidence
