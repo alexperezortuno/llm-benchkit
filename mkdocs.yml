@@ -33,12 +33,16 @@ nav:
   - Architecture: "architecture.md"
   - Benchmarking Methodology: "benchmarking-methodology.md"
   - Roadmap: "roadmap.md"
+  - Features:
+    - Runtime Configuration: "features/runtime-configuration.md"
+    - Runtime Lifecycle: "features/runtime-lifecycle.md"
   - Development:
     - Agent Workflow: "development/agent-workflow.md"
     - Testing: "development/testing.md"
   - Tasks:
     - Task Index: "tasks/index.md"
     - BENCH-000: "tasks/BENCH-000.md"
+    - BENCH-001: "tasks/BENCH-001.md"
 
 markdown_extensions:
   - admonition

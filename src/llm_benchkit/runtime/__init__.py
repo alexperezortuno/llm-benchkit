@@ -1,5 +1,26 @@
 """Runtime lifecycle management for llm-benchkit."""
 
+from llm_benchkit.runtime.exceptions import (
+    BinaryNotExecutableError,
+    BinaryNotFileError,
+    BinaryNotFoundError,
+    FlagConflictError,
+    FlagVerifyError,
+    FlagVerifyTimeoutError,
+    HostOverrideError,
+    InvalidStateError,
+    MetadataStateError,
+    MissingFlagsError,
+    ModelNotFileError,
+    ModelNotFoundError,
+    ModelNotReadableError,
+    PortInUseError,
+    PortOverrideError,
+    ProcessExitedError,
+    ReadinessTimeoutError,
+    RuntimeError,
+    StartFailedError,
+)
 from llm_benchkit.runtime.llamacpp import (
     LifecycleResult,
     LlamaCppRuntime,
@@ -7,4 +28,28 @@ from llm_benchkit.runtime.llamacpp import (
     SignalEscalation,
 )
 
-__all__ = ["LifecycleResult", "LlamaCppRuntime", "RuntimeState", "SignalEscalation"]
+__all__ = [
+    "BinaryNotExecutableError",
+    "BinaryNotFileError",
+    "BinaryNotFoundError",
+    "FlagConflictError",
+    "FlagVerifyError",
+    "FlagVerifyTimeoutError",
+    "HostOverrideError",
+    "InvalidStateError",
+    "LifecycleResult",
+    "LlamaCppRuntime",
+    "MetadataStateError",
+    "MissingFlagsError",
+    "ModelNotFileError",
+    "ModelNotFoundError",
+    "ModelNotReadableError",
+    "PortInUseError",
+    "PortOverrideError",
+    "ProcessExitedError",
+    "ReadinessTimeoutError",
+    "RuntimeError",
+    "RuntimeState",
+    "SignalEscalation",
+    "StartFailedError",
+]

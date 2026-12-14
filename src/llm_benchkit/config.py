@@ -9,6 +9,22 @@ from pydantic import BaseModel, BeforeValidator, Field, field_validator, model_v
 from pydantic_core import PydanticCustomError
 
 
+class ConfigError(Exception):
+    """Base exception for configuration errors."""
+
+
+class ConfigNotFoundError(ConfigError, FileNotFoundError):
+    """Configuration file not found."""
+
+
+class ConfigEmptyError(ConfigError, ValueError):
+    """Configuration file is empty."""
+
+
+class EnvVarNotFoundError(ConfigError, ValueError):
+    """Required environment variable not found."""
+
+
 def expand_env_var(value: str) -> str:
     """Expand environment variable references in a string."""
     if not isinstance(value, str):
@@ -40,7 +56,9 @@ class RuntimeConfig(BaseModel):
     port: int = Field(default=18060, ge=1, le=65535, description="Port to bind to")
     startup_timeout: float = Field(default=300.0, gt=0, description="Startup timeout in seconds")
     shutdown_timeout: float = Field(default=15.0, gt=0, description="Shutdown timeout in seconds")
-    health_interval: float = Field(default=1.0, gt=0, description="Health check interval in seconds")
+    health_interval: float = Field(
+        default=1.0, gt=0, description="Health check interval in seconds"
+    )
     request_timeout: float = Field(default=5.0, gt=0, description="HTTP request timeout in seconds")
 
     @field_validator("host")
@@ -76,8 +94,12 @@ class ParametersConfig(BaseModel):
     cache_type_k: str = Field(default="f16", min_length=1, description="K cache type")
     cache_type_v: str = Field(default="f16", min_length=1, description="V cache type")
     moe_cache_mib: int = Field(default=0, ge=0, description="MoE cache size in MiB")
-    moe_cache_cpu_share: float = Field(default=0.0, ge=0.0, le=1.0, description="MoE cache CPU share")
-    extra_args: list[str] = Field(default_factory=list, description="Extra arguments passed to llama-server")
+    moe_cache_cpu_share: float = Field(
+        default=0.0, ge=0.0, le=1.0, description="MoE cache CPU share"
+    )
+    extra_args: list[str] = Field(
+        default_factory=list, description="Extra arguments passed to llama-server"
+    )
 
     @field_validator("ubatch")
     @classmethod
@@ -119,7 +141,10 @@ class ParametersConfig(BaseModel):
             raise PydanticCustomError(
                 "moe_cpu_share_requires_cache",
                 "moe_cache_cpu_share > 0 requires moe_cache_mib > 0",
-                {"moe_cache_mib": self.moe_cache_mib, "moe_cache_cpu_share": self.moe_cache_cpu_share},
+                {
+                    "moe_cache_mib": self.moe_cache_mib,
+                    "moe_cache_cpu_share": self.moe_cache_cpu_share,
+                },
             )
         return self
 
@@ -173,13 +198,13 @@ def load_config(path: str | Path) -> BenchkitConfig:
 
     config_path = Path(path)
     if not config_path.exists():
-        raise FileNotFoundError(f"Configuration file not found: {config_path}")
+        raise ConfigNotFoundError(config_path) from None
 
     with config_path.open("r", encoding="utf-8") as f:
         data = yaml.safe_load(f)
 
     if data is None:
-        raise ValueError("Configuration file is empty")
+        raise ConfigEmptyError() from None
 
     return BenchkitConfig(**data)
 
@@ -190,7 +215,7 @@ def load_config_with_env(path: str | Path, env: dict[str, str] | None = None) ->
 
     config_path = Path(path)
     if not config_path.exists():
-        raise FileNotFoundError(f"Configuration file not found: {config_path}")
+        raise ConfigNotFoundError(config_path) from None
 
     with config_path.open("r", encoding="utf-8") as f:
         content = f.read()
@@ -201,13 +226,13 @@ def load_config_with_env(path: str | Path, env: dict[str, str] | None = None) ->
         def replace(match: re.Match[str]) -> str:
             var_name = match.group(1)
             if var_name not in env:
-                raise ValueError(f"Environment variable '{var_name}' not found")
+                raise EnvVarNotFoundError(var_name) from None
             return env[var_name]
 
         content = pattern.sub(replace, content)
 
     data = yaml.safe_load(content)
     if data is None:
-        raise ValueError("Configuration file is empty")
+        raise ConfigEmptyError() from None
 
     return BenchkitConfig(**data)

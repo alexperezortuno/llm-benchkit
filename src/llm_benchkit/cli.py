@@ -334,7 +334,7 @@ def runtime_args(
         else:
             console.print("[red]✗ Failed to generate arguments[/red]")
             console.print(f"  Error: {e}")
-        raise typer.Exit(1)
+        raise typer.Exit(1) from None
 
     if json_output:
         result = {
@@ -382,7 +382,8 @@ def runtime_check(
         ),
     ] = False,
 ) -> None:
-    """Execute complete lifecycle check: validate, start, wait ready, collect metadata, stop, verify."""
+    """Execute complete lifecycle check: validate, start, wait ready,
+    collect metadata, stop, verify."""
     try:
         cfg = load_config(config)
     except Exception as e:
@@ -396,7 +397,7 @@ def runtime_check(
         else:
             console.print("[red]✗ Failed to load configuration[/red]")
             console.print(f"  Error: {e}")
-        raise typer.Exit(1)
+        raise typer.Exit(1) from None
 
     runtime = LlamaCppRuntime(cfg)
     lifecycle = asyncio.run(runtime.run_lifecycle(hold_seconds=hold_seconds))
@@ -422,7 +423,9 @@ def runtime_check(
     if lifecycle.shutdown_duration is not None:
         console.print(f"  Shutdown Duration: {lifecycle.shutdown_duration:.2f}s")
     console.print(f"  Process Exit Verified: {'✓' if lifecycle.process_exit_verified else '✗'}")
-    console.print(f"  Process Group Cleanup: {'✓' if lifecycle.process_group_cleanup_verified else '✗'}")
+    console.print(
+        f"  Process Group Cleanup: {'✓' if lifecycle.process_group_cleanup_verified else '✗'}"
+    )
     console.print(f"  Port Release Verified: {'✓' if lifecycle.port_release_verified else '✗'}")
     if lifecycle.failure_reason:
         console.print(f"  Failure: {lifecycle.failure_reason}")

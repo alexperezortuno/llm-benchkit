@@ -17,8 +17,30 @@ from typing import Any
 import httpx
 
 from llm_benchkit.config import BenchkitConfig
+from llm_benchkit.runtime.exceptions import (
+    BinaryNotExecutableError,
+    BinaryNotFileError,
+    BinaryNotFoundError,
+    FlagConflictError,
+    FlagVerifyError,
+    FlagVerifyTimeoutError,
+    HostOverrideError,
+    InvalidStateError,
+    MetadataStateError,
+    MissingFlagsError,
+    ModelNotFileError,
+    ModelNotFoundError,
+    ModelNotReadableError,
+    PortInUseError,
+    PortOverrideError,
+    ProcessExitedError,
+    ReadinessTimeoutError,
+    StartFailedError,
+)
 
 logger = logging.getLogger(__name__)
+
+HTTP_OK = 200
 
 
 class RuntimeState(StrEnum):
@@ -135,33 +157,43 @@ class LlamaCppRuntime:
                 args.extend(["--moe-cache-cpu-share", str(params.moe_cache_cpu_share)])
 
         managed_flags = {
-            "-m", "--model",
-            "--host", "-h",
-            "--port", "-p",
-            "-ngl", "--gpu-layers",
-            "-cmoe", "--cpu-moe",
-            "-t", "--threads",
-            "-c", "--ctx-size",
-            "-b", "--batch-size",
-            "-ub", "--ubatch-size",
-            "-fa", "--flash-attn",
-            "-ctk", "--cache-type-k",
-            "-ctv", "--cache-type-v",
-            "-np", "--parallel",
+            "-m",
+            "--model",
+            "--host",
+            "-h",
+            "--port",
+            "-p",
+            "-ngl",
+            "--gpu-layers",
+            "-cmoe",
+            "--cpu-moe",
+            "-t",
+            "--threads",
+            "-c",
+            "--ctx-size",
+            "-b",
+            "--batch-size",
+            "-ub",
+            "--ubatch-size",
+            "-fa",
+            "--flash-attn",
+            "-ctk",
+            "--cache-type-k",
+            "-ctv",
+            "--cache-type-v",
+            "-np",
+            "--parallel",
             "--moe-cache-mib",
             "--moe-cache-cpu-share",
         }
 
         for extra_arg in params.extra_args:
             if extra_arg in managed_flags:
-                raise ValueError(
-                    f"Extra argument '{extra_arg}' conflicts with managed flag. "
-                    f"Managed flags: {sorted(managed_flags)}"
-                )
+                raise FlagConflictError(extra_arg, managed_flags)
             if extra_arg.startswith("--host") or extra_arg.startswith("-h"):
-                raise ValueError("Extra arguments cannot override host binding")
+                raise HostOverrideError()
             if extra_arg.startswith("--port") or extra_arg.startswith("-p"):
-                raise ValueError("Extra arguments cannot override port")
+                raise PortOverrideError()
             args.append(extra_arg)
 
         return args
@@ -170,30 +202,31 @@ class LlamaCppRuntime:
         """Validate that the runtime binary exists and is executable."""
         binary_path = Path(self.config.runtime.binary)
         if not binary_path.exists():
-            raise FileNotFoundError(f"Runtime binary not found: {binary_path}")
+            raise BinaryNotFoundError(binary_path)
         if not binary_path.is_file():
-            raise ValueError(f"Runtime binary is not a file: {binary_path}")
+            raise BinaryNotFileError(binary_path)
         if not os.access(binary_path, os.X_OK):
-            raise PermissionError(f"Runtime binary not executable: {binary_path}")
+            raise BinaryNotExecutableError(binary_path)
 
-    def validate_binary_for_testing(self, binary_path: Path) -> None:
+    @staticmethod
+    def validate_binary_for_testing(binary_path: Path) -> None:
         """Validate binary for testing (allows fake binaries)."""
         if not binary_path.exists():
-            raise FileNotFoundError(f"Runtime binary not found: {binary_path}")
+            raise BinaryNotFoundError(binary_path)
         if not binary_path.is_file():
-            raise ValueError(f"Runtime binary is not a file: {binary_path}")
+            raise BinaryNotFileError(binary_path)
         if not os.access(binary_path, os.X_OK):
-            raise PermissionError(f"Runtime binary not executable: {binary_path}")
+            raise BinaryNotExecutableError(binary_path)
 
     def validate_model(self) -> None:
         """Validate that the model file exists and is readable."""
         model_path = Path(self.config.model.path)
         if not model_path.exists():
-            raise FileNotFoundError(f"Model file not found: {model_path}")
+            raise ModelNotFoundError(model_path)
         if not model_path.is_file():
-            raise ValueError(f"Model file is not a file: {model_path}")
+            raise ModelNotFileError(model_path)
         if not os.access(model_path, os.R_OK):
-            raise PermissionError(f"Model file not readable: {model_path}")
+            raise ModelNotReadableError(model_path)
 
     def check_port_available(self) -> bool:
         """Check if the configured port is available."""
@@ -207,56 +240,61 @@ class LlamaCppRuntime:
         except Exception:
             return False
 
+    def _run_help_command(self) -> str:
+        """Run binary --help and return output."""
+        result = subprocess.run(
+            [self.config.runtime.binary, "--help"],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        return result.stdout + result.stderr
+
+    def _check_required_flags(self, help_text: str) -> list[str]:
+        """Check required flags in help text, return missing flags."""
+        required_flags = [
+            ("-m", "--model"),
+            ("--host",),
+            ("--port",),
+            ("-ngl", "--gpu-layers"),
+            ("-t", "--threads"),
+            ("-c", "--ctx-size"),
+            ("-b", "--batch-size"),
+            ("-ub", "--ubatch-size"),
+            ("-fa", "--flash-attn"),
+            ("-ctk", "--cache-type-k"),
+            ("-ctv", "--cache-type-v"),
+            ("-np", "--parallel"),
+        ]
+
+        if self.config.parameters.cpu_moe:
+            required_flags.append(("-cmoe", "--cpu-moe"))
+
+        if self.config.parameters.moe_cache_mib > 0:
+            required_flags.append(("--moe-cache-mib",))
+            if self.config.parameters.moe_cache_cpu_share > 0:
+                required_flags.append(("--moe-cache-cpu-share",))
+
+        missing = []
+        for flag_group in required_flags:
+            found = any(flag in help_text for flag in flag_group)
+            if not found:
+                missing.append(flag_group[0])
+        return missing
+
     def verify_required_flags(self) -> None:
         """Verify that the binary supports required flags."""
         try:
-            result = subprocess.run(
-                [self.config.runtime.binary, "--help"],
-                check=False,
-                capture_output=True,
-                text=True,
-                timeout=10,
-            )
-            help_text = result.stdout + result.stderr
-
-            required_flags = [
-                ("-m", "--model"),
-                ("--host",),
-                ("--port",),
-                ("-ngl", "--gpu-layers"),
-                ("-t", "--threads"),
-                ("-c", "--ctx-size"),
-                ("-b", "--batch-size"),
-                ("-ub", "--ubatch-size"),
-                ("-fa", "--flash-attn"),
-                ("-ctk", "--cache-type-k"),
-                ("-ctv", "--cache-type-v"),
-                ("-np", "--parallel"),
-            ]
-
-            if self.config.parameters.cpu_moe:
-                required_flags.append(("-cmoe", "--cpu-moe"))
-
-            if self.config.parameters.moe_cache_mib > 0:
-                required_flags.append(("--moe-cache-mib",))
-                if self.config.parameters.moe_cache_cpu_share > 0:
-                    required_flags.append(("--moe-cache-cpu-share",))
-
-            missing = []
-            for flag_group in required_flags:
-                found = any(flag in help_text for flag in flag_group)
-                if not found:
-                    missing.append(flag_group[0])
-
-            if missing:
-                raise ValueError(
-                    f"Runtime binary missing required flags: {missing}. "
-                    f"Check llama.cpp version compatibility."
-                )
-        except subprocess.TimeoutExpired:
-            raise RuntimeError("Runtime binary --help timed out")
+            help_text = self._run_help_command()
+        except subprocess.TimeoutExpired as e:
+            raise FlagVerifyTimeoutError() from e
         except Exception as e:
-            raise RuntimeError(f"Failed to verify runtime flags: {e}")
+            raise FlagVerifyError(e) from e
+
+        missing = self._check_required_flags(help_text)
+        if missing:
+            raise MissingFlagsError(missing)
 
     def create_evidence_dir(self) -> Path:
         """Create unique evidence directory for this run."""
@@ -274,17 +312,14 @@ class LlamaCppRuntime:
     def start(self) -> None:
         """Start the llama-server process."""
         if self.state != RuntimeState.CREATED:
-            raise RuntimeError(f"Cannot start runtime in state: {self.state}")
+            raise InvalidStateError("start runtime", self.state.value)  # ruff: ignore[raise-exception-with-message]
 
         self.validate_binary()
         self.validate_model()
         self.verify_required_flags()
 
         if not self.check_port_available():
-            raise RuntimeError(
-                f"Port {self.config.runtime.port} is already in use. "
-                f"Will not terminate existing process."
-            )
+            raise PortInUseError(self.config.runtime.port)
 
         run_dir = self.create_evidence_dir()
         self.stdout_log = run_dir / "runtime.stdout.log"
@@ -309,7 +344,7 @@ class LlamaCppRuntime:
                 self._stdout_file.close()
             if self._stderr_file:
                 self._stderr_file.close()
-            raise RuntimeError(f"Failed to start runtime: {e}")
+            raise StartFailedError(e) from e
 
         self.pgid = os.getpgid(self.process.pid)
         self.lifecycle.pid = self.process.pid
@@ -322,9 +357,7 @@ class LlamaCppRuntime:
         args_path.write_text(json.dumps(args, indent=2))
 
         config_path = run_dir / "configuration.json"
-        config_path.write_text(
-            json.dumps(self.config.model_dump(), indent=2, default=str)
-        )
+        config_path.write_text(json.dumps(self.config.model_dump(), indent=2, default=str))
 
         self.lifecycle.evidence_paths["arguments"] = str(args_path)
         self.lifecycle.evidence_paths["configuration"] = str(config_path)
@@ -334,9 +367,8 @@ class LlamaCppRuntime:
     async def wait_until_ready(self) -> None:
         """Wait for runtime to become ready via health checks."""
         if self.state != RuntimeState.STARTING:
-            raise RuntimeError(f"Cannot wait for readiness in state: {self.state}")
+            raise InvalidStateError("wait for readiness", self.state.value)  # ruff: ignore[raise-exception-with-message]
 
-        self.state = RuntimeState.READY
         deadline = self._start_time + self.config.runtime.startup_timeout
         interval = self.config.runtime.health_interval
         request_timeout = self.config.runtime.request_timeout
@@ -344,89 +376,89 @@ class LlamaCppRuntime:
         async with httpx.AsyncClient(timeout=request_timeout) as client:
             while time.monotonic() < deadline:
                 if self.process is not None and self.process.poll() is not None:
-                    exit_code = self.process.returncode
-                    stdout_content = self.stdout_log.read_text() if self.stdout_log else ""
-                    stderr_content = self.stderr_log.read_text() if self.stderr_log else ""
-                    raise RuntimeError(
-                        f"Runtime process exited unexpectedly with code {exit_code}. "
-                        f"stdout: {stdout_content[-500:]} stderr: {stderr_content[-500:]}"
-                    )
+                    self._handle_unexpected_exit()
 
-                try:
-                    response = await client.get(
-                        f"http://{self.config.runtime.host}:{self.config.runtime.port}/health"
-                    )
-                    if response.status_code == 200:
-                        data = response.json()
-                        if data.get("status") == "ok":
-                            self._readiness_time = time.monotonic()
-                            self.lifecycle.readiness_timestamp = datetime.now().isoformat()
-                            self.lifecycle.startup_duration = (
-                                self._readiness_time - self._start_time
-                            )
-                            self.state = RuntimeState.READY
-                            return
-                        elif data.get("status") == "loading":
-                            await asyncio.sleep(interval)
-                            continue
-                        else:
-                            await asyncio.sleep(interval)
-                            continue
-                    else:
-                        await asyncio.sleep(interval)
-                        continue
-                except httpx.ConnectError:
-                    await asyncio.sleep(interval)
-                    continue
-                except httpx.TimeoutException:
-                    await asyncio.sleep(interval)
-                    continue
-                except json.JSONDecodeError:
-                    await asyncio.sleep(interval)
-                    continue
-                except Exception:
-                    await asyncio.sleep(interval)
-                    continue
+                if await self._check_health(client):
+                    self._mark_ready()
+                    return
+
+                await asyncio.sleep(interval)
 
         if self.process is not None and self.process.poll() is None:
             self.stop()
 
-        raise TimeoutError(
-            f"Runtime did not become ready within {self.config.runtime.startup_timeout}s"
-        )
+        raise ReadinessTimeoutError(self.config.runtime.startup_timeout)
+
+    def _handle_unexpected_exit(self) -> None:
+        """Handle unexpected process exit during readiness wait."""
+        assert self.process is not None
+        exit_code = self.process.returncode
+        stdout_content = self.stdout_log.read_text() if self.stdout_log else ""
+        stderr_content = self.stderr_log.read_text() if self.stderr_log else ""
+        raise ProcessExitedError(exit_code, stdout_content, stderr_content)
+
+    async def _check_health(self, client: httpx.AsyncClient) -> bool:
+        """Check health endpoint, return True if ready."""
+        try:
+            response = await client.get(
+                f"http://{self.config.runtime.host}:{self.config.runtime.port}/health"
+            )
+        except (httpx.ConnectError, httpx.TimeoutException, json.JSONDecodeError):
+            return False
+        except Exception:
+            return False
+
+        if response.status_code != HTTP_OK:
+            return False
+
+        data = response.json()
+        return data.get("status") == "ok"
+
+    def _mark_ready(self) -> None:
+        """Mark runtime as ready and record timing."""
+        self._readiness_time = time.monotonic()
+        self.lifecycle.readiness_timestamp = datetime.now().isoformat()
+        self.lifecycle.startup_duration = self._readiness_time - self._start_time
+        self.state = RuntimeState.READY
 
     async def collect_metadata(self) -> dict[str, Any]:
         """Collect runtime metadata after readiness."""
         if self.state != RuntimeState.READY:
-            raise RuntimeError(f"Cannot collect metadata in state: {self.state}")
+            raise MetadataStateError(self.state.value)
 
         metadata = {}
         request_timeout = self.config.runtime.request_timeout
 
         async with httpx.AsyncClient(timeout=request_timeout) as client:
-            try:
-                response = await client.get(
-                    f"http://{self.config.runtime.host}:{self.config.runtime.port}/props"
-                )
-                if response.status_code == 200:
-                    metadata["props"] = response.json()
-            except Exception as e:
-                logger.debug(f"Failed to collect /props: {e}")
+            metadata["props"] = await self._fetch_json(
+                client, f"http://{self.config.runtime.host}:{self.config.runtime.port}/props"
+            )
+            metadata["models"] = await self._fetch_json(
+                client,
+                f"http://{self.config.runtime.host}:{self.config.runtime.port}/v1/models",
+            )
 
-            try:
-                response = await client.get(
-                    f"http://{self.config.runtime.host}:{self.config.runtime.port}/v1/models"
-                )
-                if response.status_code == 200:
-                    metadata["models"] = response.json()
-            except Exception as e:
-                logger.debug(f"Failed to collect /v1/models: {e}")
+        metadata = {k: v for k, v in metadata.items() if v is not None}
 
         if "props" in metadata:
             props = metadata["props"]
             self.lifecycle.runtime_version = props.get("version")
 
         return metadata
+
+    @staticmethod
+    async def _fetch_json(client: httpx.AsyncClient, url: str) -> dict[str, Any] | None:
+        """Fetch JSON from endpoint, return None on failure."""
+        try:
+            response = await client.get(url)
+        except Exception as e:
+            logger.debug(f"Failed to collect {url}: {e}")
+            return None
+
+        if response.status_code != HTTP_OK:
+            return None
+
+        return response.json()
 
     def stop(self) -> None:
         """Stop the runtime process with signal escalation."""
@@ -530,32 +562,40 @@ class LlamaCppRuntime:
 
         self.state = RuntimeState.STOPPED
 
+    async def _execute_lifecycle(self, hold_seconds: float) -> LifecycleResult:
+        """Execute the lifecycle steps."""
+        self.start()
+        await self.wait_until_ready()
+        metadata = await self.collect_metadata()
+
+        if hold_seconds > 0:
+            await asyncio.sleep(hold_seconds)
+
+        self.stop()
+
+        if self.evidence_dir:
+            await self.persist_evidence(metadata)
+
+        return self.lifecycle
+
+    async def _handle_lifecycle_failure(self, error: Exception) -> LifecycleResult:
+        """Handle lifecycle failure and return result."""
+        self.lifecycle.final_state = RuntimeState.FAILED
+        self.lifecycle.overall_status = "FAILED"
+        self.lifecycle.failure_reason = str(error)
+        self.stop()
+
+        if self.evidence_dir:
+            await self.persist_evidence({})
+
+        return self.lifecycle
+
     async def run_lifecycle(self, hold_seconds: float = 0) -> LifecycleResult:
         """Execute complete lifecycle: start, wait ready, collect metadata, stop."""
         try:
-            self.start()
-            await self.wait_until_ready()
-            metadata = await self.collect_metadata()
-
-            if hold_seconds > 0:
-                await asyncio.sleep(hold_seconds)
-
-            self.stop()
-
-            if self.evidence_dir:
-                await self.persist_evidence(metadata)
-
-            return self.lifecycle
+            return await self._execute_lifecycle(hold_seconds)
         except Exception as e:
-            self.lifecycle.final_state = RuntimeState.FAILED
-            self.lifecycle.overall_status = "FAILED"
-            self.lifecycle.failure_reason = str(e)
-            self.stop()
-
-            if self.evidence_dir:
-                await self.persist_evidence({})
-
-            return self.lifecycle
+            return await self._handle_lifecycle_failure(e)
 
     async def persist_evidence(self, metadata: dict[str, Any]) -> None:
         """Persist lifecycle evidence to disk."""
@@ -604,22 +644,32 @@ class LlamaCppRuntime:
         if self.lifecycle.shutdown_duration is not None:
             lines.append(f"- **Shutdown Duration:** {self.lifecycle.shutdown_duration:.2f}s")
 
-        lines.extend([
-            "",
-            "## Process",
-            "",
-            f"- **PID:** {self.lifecycle.pid or 'N/A'}",
-            f"- **PGID:** {self.lifecycle.pgid or 'N/A'}",
-            f"- **Exit Code:** {self.lifecycle.exit_code if self.lifecycle.exit_code is not None else 'N/A'}",
-            f"- **Termination Signal:** {self.lifecycle.termination_signal or 'N/A'}",
-            "",
-            "## Verification",
-            "",
-            f"- **Process Exit Verified:** {'✓' if self.lifecycle.process_exit_verified else '✗'}",
-            f"- **Process Group Cleanup Verified:** {'✓' if self.lifecycle.process_group_cleanup_verified else '✗'}",
-            f"- **Port Release Verified:** {'✓' if self.lifecycle.port_release_verified else '✗'}",
-            "",
-        ])
+        exit_code_str = (
+            str(self.lifecycle.exit_code) if self.lifecycle.exit_code is not None else "N/A"
+        )
+        termination_signal = self.lifecycle.termination_signal or "N/A"
+        proc_exit = "✓" if self.lifecycle.process_exit_verified else "✗"
+        proc_group = "✓" if self.lifecycle.process_group_cleanup_verified else "✗"
+        port_rel = "✓" if self.lifecycle.port_release_verified else "✗"
+
+        lines.extend(
+            [
+                "",
+                "## Process",
+                "",
+                f"- **PID:** {self.lifecycle.pid or 'N/A'}",
+                f"- **PGID:** {self.lifecycle.pgid or 'N/A'}",
+                f"- **Exit Code:** {exit_code_str}",
+                f"- **Termination Signal:** {termination_signal}",
+                "",
+                "## Verification",
+                "",
+                f"- **Process Exit Verified:** {proc_exit}",
+                f"- **Process Group Cleanup Verified:** {proc_group}",
+                f"- **Port Release Verified:** {port_rel}",
+                "",
+            ]
+        )
 
         if self.lifecycle.signal_escalation_history:
             lines.append("## Signal Escalation")
@@ -630,17 +680,21 @@ class LlamaCppRuntime:
             lines.append("")
 
         if self.lifecycle.failure_reason:
-            lines.extend([
-                "## Failure",
-                "",
-                f"{self.lifecycle.failure_reason}",
-                "",
-            ])
+            lines.extend(
+                [
+                    "## Failure",
+                    "",
+                    f"{self.lifecycle.failure_reason}",
+                    "",
+                ]
+            )
 
-        lines.extend([
-            "## Evidence",
-            "",
-        ])
+        lines.extend(
+            [
+                "## Evidence",
+                "",
+            ]
+        )
 
         for key, path in self.lifecycle.evidence_paths.items():
             lines.append(f"- **{key}:** `{path}`")

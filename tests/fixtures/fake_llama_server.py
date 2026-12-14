@@ -4,6 +4,7 @@ import asyncio
 import json
 import pathlib
 import signal
+import subprocess
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from threading import Thread
@@ -157,21 +158,33 @@ async def run_fake_server_async(
 
         if path == "/health":
             if scenario == "never_ready":
-                response = 'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{"status": "loading"}'
+                response = (
+                    'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{"status": "loading"}'
+                )
             elif scenario == "http_error":
                 response = "HTTP/1.1 500 Internal Server Error\r\n\r\n"
             elif scenario == "invalid_health":
-                response = 'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{"status": "unknown"}'
+                response = (
+                    'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{"status": "unknown"}'
+                )
             elif scenario == "loading_responses":
-                response = 'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{"status": "loading"}'
+                response = (
+                    'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{"status": "loading"}'
+                )
             else:
-                response = 'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{"status": "ok"}'
+                response = (
+                    'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{"status": "ok"}'
+                )
         elif path == "/props":
             props = {"version": "fake-llama-server-1.0", "model": "fake-model"}
-            response = f"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{json.dumps(props)}"
+            response = (
+                f"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{json.dumps(props)}"
+            )
         elif path == "/v1/models":
             models = {"object": "list", "data": [{"id": "fake-model", "object": "model"}]}
-            response = f"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{json.dumps(models)}"
+            response = (
+                f"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{json.dumps(models)}"
+            )
         else:
             response = "HTTP/1.1 404 Not Found\r\n\r\n"
 
@@ -293,7 +306,7 @@ options:
 """
 
     # Self-contained fake server implementation
-    server_code = '''
+    server_code = """
 import sys
 import os
 import time
@@ -404,7 +417,7 @@ def run_fake_server(host, port, scenario):
     thread = Thread(target=serve, daemon=True)
     thread.start()
     return server, thread, actual_port
-'''
+"""
 
     script = f'''#!/usr/bin/env python3
 import sys

@@ -1,7 +1,6 @@
 """Tests for runtime lifecycle management."""
 
 import json
-import os
 import tempfile
 import time
 from pathlib import Path
@@ -13,8 +12,12 @@ from llm_benchkit.config import BenchkitConfig, load_config
 from llm_benchkit.runtime import LlamaCppRuntime, RuntimeState
 from tests.fixtures.fake_llama_server import create_fake_binary_script, run_fake_server
 
+EXPECTED_RUN_COUNT = 2
 
-def create_test_config(port: int = 18060, binary: str = "/fake/llama-server", **overrides) -> BenchkitConfig:
+
+def create_test_config(
+    port: int = 18060, binary: str = "/fake/llama-server", **overrides
+) -> BenchkitConfig:
     """Create a test configuration with defaults."""
     base = {
         "runtime": {
@@ -56,19 +59,22 @@ def create_test_config(port: int = 18060, binary: str = "/fake/llama-server", **
         config_path.unlink()
 
 
-def create_test_config_with_fake_binary(scenario: str = "immediate_ready", **overrides) -> tuple[BenchkitConfig, str, str]:
+def create_test_config_with_fake_binary(
+    scenario: str = "immediate_ready", **overrides
+) -> tuple[BenchkitConfig, str, str]:
     """Create test config with a fake binary script and fake model file."""
     fake_binary = create_fake_binary_script(scenario)
 
     # Create a fake model file
     import tempfile
+
     model_dir = tempfile.mkdtemp()
-    model_path = os.path.join(model_dir, "model.gguf")
-    with Path(model_path).open("w", encoding="utf-8") as f:
+    model_path = Path(model_dir) / "model.gguf"
+    with model_path.open("w", encoding="utf-8") as f:
         f.write("fake model")
 
-    cfg = create_test_config(binary=fake_binary, model={"path": model_path}, **overrides)
-    return cfg, fake_binary, model_path
+    cfg = create_test_config(binary=fake_binary, model={"path": str(model_path)}, **overrides)
+    return cfg, fake_binary, str(model_path)
 
 
 def test_runtime_created_state() -> None:
@@ -254,8 +260,7 @@ async def test_http_error_handled() -> None:
         Path(Path(model_path).parent).rmdir()
 
 
-@pytest.mark.asyncio
-async def test_graceful_shutdown() -> None:
+def test_graceful_shutdown() -> None:
     """Test SIGINT graceful shutdown."""
     cfg, fake_binary, model_path = create_test_config_with_fake_binary("immediate_ready")
     try:
@@ -284,8 +289,7 @@ async def test_graceful_shutdown() -> None:
         Path(Path(model_path).parent).rmdir()
 
 
-@pytest.mark.asyncio
-async def test_shutdown_escalation() -> None:
+def test_shutdown_escalation() -> None:
     """Test signal escalation during shutdown."""
     cfg, fake_binary, model_path = create_test_config_with_fake_binary("immediate_ready")
     try:
@@ -328,8 +332,7 @@ async def test_process_group_cleanup() -> None:
         Path(Path(model_path).parent).rmdir()
 
 
-@pytest.mark.asyncio
-async def test_idempotent_cleanup() -> None:
+def test_idempotent_cleanup() -> None:
     """Test that repeated stop calls are safe."""
     cfg, fake_binary, model_path = create_test_config_with_fake_binary("immediate_ready")
     try:
@@ -396,7 +399,7 @@ async def test_unique_evidence_directories() -> None:
             evidence_dir = Path(tmpdir) / "runtime"
             run_dirs = list(evidence_dir.glob("*/"))
 
-            assert len(run_dirs) == 2
+            assert len(run_dirs) == EXPECTED_RUN_COUNT
             assert run_dirs[0] != run_dirs[1]
     finally:
         Path(fake_binary).unlink()

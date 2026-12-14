@@ -5,8 +5,11 @@ from pathlib import Path
 
 import pytest
 import yaml
+from pydantic import ValidationError
 
 from llm_benchkit.config import BenchkitConfig, load_config, load_config_with_env
+
+DEFAULT_TEST_PORT = 18060
 
 
 def test_load_valid_config() -> None:
@@ -43,7 +46,7 @@ def test_load_valid_config() -> None:
         cfg = load_config(config_path)
         assert isinstance(cfg, BenchkitConfig)
         assert cfg.model.name == "test-model"
-        assert cfg.runtime.port == 18060
+        assert cfg.runtime.port == DEFAULT_TEST_PORT
     finally:
         config_path.unlink()
 
@@ -55,7 +58,7 @@ def test_reject_invalid_yaml() -> None:
         config_path = Path(f.name)
 
     try:
-        with pytest.raises(Exception):
+        with pytest.raises(yaml.YAMLError):
             load_config(config_path)
     finally:
         config_path.unlink()
@@ -75,7 +78,7 @@ def test_reject_unknown_fields() -> None:
         config_path = Path(f.name)
 
     try:
-        with pytest.raises(Exception):
+        with pytest.raises(ValidationError):
             load_config(config_path)
     finally:
         config_path.unlink()
@@ -160,11 +163,13 @@ def test_validate_positive_values() -> None:
 
     for invalid in invalid_configs:
         config_data = {**base_config, **invalid}
-        with tempfile.NamedTemporaryFile(encoding="utf-8", mode="w", suffix=".yaml", delete=False) as f:
+        with tempfile.NamedTemporaryFile(
+            encoding="utf-8", mode="w", suffix=".yaml", delete=False
+        ) as f:
             yaml.dump(config_data, f)
             config_path = Path(f.name)
         try:
-            with pytest.raises(Exception):
+            with pytest.raises(ValidationError):
                 load_config(config_path)
         finally:
             config_path.unlink()
@@ -217,8 +222,13 @@ def test_flash_attn_validation() -> None:
     }
 
     for valid in ["on", "off", "auto"]:
-        config_data = {**base_config, "parameters": {**base_config["parameters"], "flash_attn": valid}}
-        with tempfile.NamedTemporaryFile(encoding="utf-8", mode="w", suffix=".yaml", delete=False) as f:
+        config_data = {
+            **base_config,
+            "parameters": {**base_config["parameters"], "flash_attn": valid},
+        }
+        with tempfile.NamedTemporaryFile(
+            encoding="utf-8", mode="w", suffix=".yaml", delete=False
+        ) as f:
             yaml.dump(config_data, f)
             config_path = Path(f.name)
         try:
@@ -227,7 +237,10 @@ def test_flash_attn_validation() -> None:
         finally:
             config_path.unlink()
 
-    config_data = {**base_config, "parameters": {**base_config["parameters"], "flash_attn": "invalid"}}
+    config_data = {
+        **base_config,
+        "parameters": {**base_config["parameters"], "flash_attn": "invalid"},
+    }
     with tempfile.NamedTemporaryFile(encoding="utf-8", mode="w", suffix=".yaml", delete=False) as f:
         yaml.dump(config_data, f)
         config_path = Path(f.name)
@@ -270,16 +283,28 @@ def test_moe_cache_cpu_share_bounds() -> None:
     base_config = {
         "runtime": {"binary": "/path/to/llama-server"},
         "model": {"name": "test", "path": "/path/to/model.gguf"},
-        "parameters": {"context": 4096, "batch": 512, "ubatch": 128, "threads": 4, "gpu_layers": 0, "moe_cache_mib": 100},
+        "parameters": {
+            "context": 4096,
+            "batch": 512,
+            "ubatch": 128,
+            "threads": 4,
+            "gpu_layers": 0,
+            "moe_cache_mib": 100,
+        },
     }
 
     for invalid in [-0.1, 1.1]:
-        config_data = {**base_config, "parameters": {**base_config["parameters"], "moe_cache_cpu_share": invalid}}
-        with tempfile.NamedTemporaryFile(encoding="utf-8", mode="w", suffix=".yaml", delete=False) as f:
+        config_data = {
+            **base_config,
+            "parameters": {**base_config["parameters"], "moe_cache_cpu_share": invalid},
+        }
+        with tempfile.NamedTemporaryFile(
+            encoding="utf-8", mode="w", suffix=".yaml", delete=False
+        ) as f:
             yaml.dump(config_data, f)
             config_path = Path(f.name)
         try:
-            with pytest.raises(Exception):
+            with pytest.raises(ValidationError):
                 load_config(config_path)
         finally:
             config_path.unlink()
@@ -331,7 +356,7 @@ def test_extra_args_type_validation() -> None:
         config_path = Path(f.name)
 
     try:
-        with pytest.raises(Exception):
+        with pytest.raises(ValidationError):
             load_config(config_path)
     finally:
         config_path.unlink()
@@ -348,7 +373,13 @@ def test_relative_path_resolution() -> None:
         config_data = {
             "runtime": {"binary": "/path/to/llama-server"},
             "model": {"name": "test", "path": "./model.gguf"},
-            "parameters": {"context": 4096, "batch": 512, "ubatch": 128, "threads": 4, "gpu_layers": 0},
+            "parameters": {
+                "context": 4096,
+                "batch": 512,
+                "ubatch": 128,
+                "threads": 4,
+                "gpu_layers": 0,
+            },
         }
 
         with config_path.open("w") as f:

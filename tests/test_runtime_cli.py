@@ -266,7 +266,13 @@ def test_runtime_validate_env_expansion() -> None:
         config_data = {
             "runtime": {"binary": "${TEST_BINARY}"},
             "model": {"name": "test", "path": "${TEST_MODEL}"},
-            "parameters": {"context": 4096, "batch": 512, "ubatch": 128, "threads": 4, "gpu_layers": 0},
+            "parameters": {
+                "context": 4096,
+                "batch": 512,
+                "ubatch": 128,
+                "threads": 4,
+                "gpu_layers": 0,
+            },
         }
         with config_path.open("w") as f:
             yaml.dump(config_data, f)
@@ -285,7 +291,13 @@ def test_runtime_validate_missing_env() -> None:
         config_data = {
             "runtime": {"binary": "${MISSING_VAR}"},
             "model": {"name": "test", "path": "/fake/model.gguf"},
-            "parameters": {"context": 4096, "batch": 512, "ubatch": 128, "threads": 4, "gpu_layers": 0},
+            "parameters": {
+                "context": 4096,
+                "batch": 512,
+                "ubatch": 128,
+                "threads": 4,
+                "gpu_layers": 0,
+            },
         }
         with config_path.open("w") as f:
             yaml.dump(config_data, f)
