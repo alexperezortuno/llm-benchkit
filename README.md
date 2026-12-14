@@ -54,8 +54,40 @@ uv run llm-benchkit doctor --json
 | Command | Description |
 |---------|-------------|
 | `doctor` | Inspect execution environment and report available tools |
+| `runtime validate` | Validate configuration file and referenced paths |
+| `runtime args` | Display effective llama-server argument vector |
+| `runtime check` | Execute complete lifecycle: start, wait ready, collect metadata, stop, verify |
 | `--version` | Show version and exit |
 | `--help` | Show help message |
+
+## Runtime Lifecycle Quick Start
+
+```bash
+# Create a configuration file (see docs/features/runtime-configuration.md)
+cat > config.yaml << 'EOF'
+runtime:
+  binary: "/path/to/llama-server"
+  port: 18060
+model:
+  name: "test-model"
+  path: "/path/to/model.gguf"
+parameters:
+  context: 4096
+  batch: 512
+  ubatch: 128
+  threads: 4
+  gpu_layers: 0
+EOF
+
+# Validate configuration
+uv run llm-benchkit runtime validate --config config.yaml
+
+# Show effective arguments
+uv run llm-benchkit runtime args --config config.yaml
+
+# Run complete lifecycle check
+uv run llm-benchkit runtime check --config config.yaml --hold-seconds 5
+```
 
 ## Documentation
 
