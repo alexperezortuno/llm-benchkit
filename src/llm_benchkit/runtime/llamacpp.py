@@ -1,0 +1,648 @@
+"""Runtime lifecycle manager for llama.cpp server."""
+
+import asyncio
+import json
+import logging
+import os
+import signal
+import subprocess
+import time
+import uuid
+from dataclasses import asdict, dataclass, field
+from datetime import datetime
+from enum import Enum
+from pathlib import Path
+from typing import Any, Optional
+
+import httpx
+
+from llm_benchkit.config import BenchkitConfig, ParametersConfig
+
+logger = logging.getLogger(__name__)
+
+
+class RuntimeState(str, Enum):
+    """Runtime lifecycle states."""
+
+    CREATED = "CREATED"
+    STARTING = "STARTING"
+    READY = "READY"
+    STOPPING = "STOPPING"
+    STOPPED = "STOPPED"
+    FAILED = "FAILED"
+
+
+@dataclass
+class SignalEscalation:
+    """Record of signal escalation during shutdown."""
+
+    signal: str
+    timestamp: str
+    success: bool
+
+
+@dataclass
+class LifecycleResult:
+    """Complete lifecycle execution result."""
+
+    schema_version: str = "1.0"
+    run_id: str = field(default_factory=lambda: str(uuid.uuid4())[:8])
+    model_name: str = ""
+    runtime_binary: str = ""
+    runtime_version: Optional[str] = None
+    effective_args: list[str] = field(default_factory=list)
+    pid: Optional[int] = None
+    pgid: Optional[int] = None
+    start_timestamp: Optional[str] = None
+    readiness_timestamp: Optional[str] = None
+    startup_duration: Optional[float] = None
+    shutdown_duration: Optional[float] = None
+    exit_code: Optional[int] = None
+    termination_signal: Optional[str] = None
+    signal_escalation_history: list[SignalEscalation] = field(default_factory=list)
+    final_state: RuntimeState = RuntimeState.CREATED
+    process_exit_verified: bool = False
+    process_group_cleanup_verified: bool = False
+    port_release_verified: bool = False
+    overall_status: str = "PENDING"
+    failure_reason: Optional[str] = None
+    evidence_paths: dict[str, str] = field(default_factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        """Convert to dictionary for JSON serialization."""
+        data = asdict(self)
+        data["final_state"] = self.final_state.value
+        return data
+
+
+class LlamaCppRuntime:
+    """Lifecycle manager for llama.cpp server process."""
+
+    def __init__(self, config: BenchkitConfig, evidence_dir: Optional[Path] = None):
+        self.config = config
+        self.evidence_dir = evidence_dir
+        self.state = RuntimeState.CREATED
+        self.process: Optional[subprocess.Popen] = None
+        self.pgid: Optional[int] = None
+        self.stdout_log: Optional[Path] = None
+        self.stderr_log: Optional[Path] = None
+        self.lifecycle = LifecycleResult(
+            model_name=config.model.name,
+            runtime_binary=config.runtime.binary,
+        )
+        self._start_time: Optional[float] = None
+        self._readiness_time: Optional[float] = None
+        self._shutdown_start_time: Optional[float] = None
+        self._stdout_file: Optional[Any] = None
+        self._stderr_file: Optional[Any] = None
+
+    def build_args(self) -> list[str]:
+        """Build deterministic argument vector for llama-server."""
+        params = self.config.parameters
+        args = [
+            self.config.runtime.binary,
+            "-m",
+            self.config.model.path,
+            "--host",
+            self.config.runtime.host,
+            "--port",
+            str(self.config.runtime.port),
+        ]
+
+        if params.gpu_layers > 0:
+            args.extend(["-ngl", str(params.gpu_layers)])
+
+        if params.cpu_moe:
+            args.append("-cmoe")
+
+        args.extend(["-t", str(params.threads)])
+        args.extend(["-c", str(params.context)])
+        args.extend(["-b", str(params.batch)])
+        args.extend(["-ub", str(params.ubatch)])
+
+        if params.flash_attn != "auto":
+            args.extend(["-fa", params.flash_attn])
+
+        args.extend(["-ctk", params.cache_type_k])
+        args.extend(["-ctv", params.cache_type_v])
+
+        if params.parallel > 1:
+            args.extend(["-np", str(params.parallel)])
+
+        if params.moe_cache_mib > 0:
+            args.extend(["--moe-cache-mib", str(params.moe_cache_mib)])
+            if params.moe_cache_cpu_share > 0:
+                args.extend(["--moe-cache-cpu-share", str(params.moe_cache_cpu_share)])
+
+        managed_flags = {
+            "-m", "--model",
+            "--host", "-h",
+            "--port", "-p",
+            "-ngl", "--gpu-layers",
+            "-cmoe", "--cpu-moe",
+            "-t", "--threads",
+            "-c", "--ctx-size",
+            "-b", "--batch-size",
+            "-ub", "--ubatch-size",
+            "-fa", "--flash-attn",
+            "-ctk", "--cache-type-k",
+            "-ctv", "--cache-type-v",
+            "-np", "--parallel",
+            "--moe-cache-mib",
+            "--moe-cache-cpu-share",
+        }
+
+        for extra_arg in params.extra_args:
+            if extra_arg in managed_flags:
+                raise ValueError(
+                    f"Extra argument '{extra_arg}' conflicts with managed flag. "
+                    f"Managed flags: {sorted(managed_flags)}"
+                )
+            if extra_arg.startswith("--host") or extra_arg.startswith("-h"):
+                raise ValueError("Extra arguments cannot override host binding")
+            if extra_arg.startswith("--port") or extra_arg.startswith("-p"):
+                raise ValueError("Extra arguments cannot override port")
+            args.append(extra_arg)
+
+        return args
+
+    def validate_binary(self) -> None:
+        """Validate that the runtime binary exists and is executable."""
+        binary_path = Path(self.config.runtime.binary)
+        if not binary_path.exists():
+            raise FileNotFoundError(f"Runtime binary not found: {binary_path}")
+        if not binary_path.is_file():
+            raise ValueError(f"Runtime binary is not a file: {binary_path}")
+        if not os.access(binary_path, os.X_OK):
+            raise PermissionError(f"Runtime binary not executable: {binary_path}")
+
+    def validate_binary_for_testing(self, binary_path: Path) -> None:
+        """Validate binary for testing (allows fake binaries)."""
+        if not binary_path.exists():
+            raise FileNotFoundError(f"Runtime binary not found: {binary_path}")
+        if not binary_path.is_file():
+            raise ValueError(f"Runtime binary is not a file: {binary_path}")
+        if not os.access(binary_path, os.X_OK):
+            raise PermissionError(f"Runtime binary not executable: {binary_path}")
+
+    def validate_model(self) -> None:
+        """Validate that the model file exists and is readable."""
+        model_path = Path(self.config.model.path)
+        if not model_path.exists():
+            raise FileNotFoundError(f"Model file not found: {model_path}")
+        if not model_path.is_file():
+            raise ValueError(f"Model file is not a file: {model_path}")
+        if not os.access(model_path, os.R_OK):
+            raise PermissionError(f"Model file not readable: {model_path}")
+
+    def check_port_available(self) -> bool:
+        """Check if the configured port is available."""
+        import socket
+
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+                sock.settimeout(1)
+                result = sock.connect_ex((self.config.runtime.host, self.config.runtime.port))
+                return result != 0
+        except Exception:
+            return False
+
+    def verify_required_flags(self) -> None:
+        """Verify that the binary supports required flags."""
+        try:
+            result = subprocess.run(
+                [self.config.runtime.binary, "--help"],
+                check=False,
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            help_text = result.stdout + result.stderr
+
+            required_flags = [
+                ("-m", "--model"),
+                ("--host",),
+                ("--port",),
+                ("-ngl", "--gpu-layers"),
+                ("-t", "--threads"),
+                ("-c", "--ctx-size"),
+                ("-b", "--batch-size"),
+                ("-ub", "--ubatch-size"),
+                ("-fa", "--flash-attn"),
+                ("-ctk", "--cache-type-k"),
+                ("-ctv", "--cache-type-v"),
+                ("-np", "--parallel"),
+            ]
+
+            if self.config.parameters.cpu_moe:
+                required_flags.append(("-cmoe", "--cpu-moe"))
+
+            if self.config.parameters.moe_cache_mib > 0:
+                required_flags.append(("--moe-cache-mib",))
+                if self.config.parameters.moe_cache_cpu_share > 0:
+                    required_flags.append(("--moe-cache-cpu-share",))
+
+            missing = []
+            for flag_group in required_flags:
+                found = any(flag in help_text for flag in flag_group)
+                if not found:
+                    missing.append(flag_group[0])
+
+            if missing:
+                raise ValueError(
+                    f"Runtime binary missing required flags: {missing}. "
+                    f"Check llama.cpp version compatibility."
+                )
+        except subprocess.TimeoutExpired:
+            raise RuntimeError("Runtime binary --help timed out")
+        except Exception as e:
+            raise RuntimeError(f"Failed to verify runtime flags: {e}")
+
+    def create_evidence_dir(self) -> Path:
+        """Create unique evidence directory for this run."""
+        if self.evidence_dir is None:
+            base = Path(self.config.output.directory) / "runtime"
+        else:
+            base = self.evidence_dir
+
+        run_id = self.lifecycle.run_id
+        timestamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        run_dir = base / f"{timestamp}-{run_id}"
+        run_dir.mkdir(parents=True, exist_ok=True)
+        return run_dir
+
+    def start(self) -> None:
+        """Start the llama-server process."""
+        if self.state != RuntimeState.CREATED:
+            raise RuntimeError(f"Cannot start runtime in state: {self.state}")
+
+        self.validate_binary()
+        self.validate_model()
+        self.verify_required_flags()
+
+        if not self.check_port_available():
+            raise RuntimeError(
+                f"Port {self.config.runtime.port} is already in use. "
+                f"Will not terminate existing process."
+            )
+
+        run_dir = self.create_evidence_dir()
+        self.stdout_log = run_dir / "runtime.stdout.log"
+        self.stderr_log = run_dir / "runtime.stderr.log"
+
+        args = self.build_args()
+        self.lifecycle.effective_args = args
+
+        self._stdout_file = self.stdout_log.open("w")
+        self._stderr_file = self.stderr_log.open("w")
+
+        try:
+            self.process = subprocess.Popen(
+                args,
+                stdout=self._stdout_file,
+                stderr=self._stderr_file,
+                start_new_session=True,
+                close_fds=True,
+            )
+        except Exception as e:
+            if self._stdout_file:
+                self._stdout_file.close()
+            if self._stderr_file:
+                self._stderr_file.close()
+            raise RuntimeError(f"Failed to start runtime: {e}")
+
+        self.pgid = os.getpgid(self.process.pid)
+        self.lifecycle.pid = self.process.pid
+        self.lifecycle.pgid = self.pgid
+        self._start_time = time.monotonic()
+        self.lifecycle.start_timestamp = datetime.now().isoformat()
+        self.state = RuntimeState.STARTING
+
+        args_path = run_dir / "arguments.json"
+        args_path.write_text(json.dumps(args, indent=2))
+
+        config_path = run_dir / "configuration.json"
+        config_path.write_text(
+            json.dumps(self.config.model_dump(), indent=2, default=str)
+        )
+
+        self.lifecycle.evidence_paths["arguments"] = str(args_path)
+        self.lifecycle.evidence_paths["configuration"] = str(config_path)
+        self.lifecycle.evidence_paths["stdout_log"] = str(self.stdout_log)
+        self.lifecycle.evidence_paths["stderr_log"] = str(self.stderr_log)
+
+    async def wait_until_ready(self) -> None:
+        """Wait for runtime to become ready via health checks."""
+        if self.state != RuntimeState.STARTING:
+            raise RuntimeError(f"Cannot wait for readiness in state: {self.state}")
+
+        self.state = RuntimeState.READY
+        deadline = self._start_time + self.config.runtime.startup_timeout
+        interval = self.config.runtime.health_interval
+        request_timeout = self.config.runtime.request_timeout
+
+        async with httpx.AsyncClient(timeout=request_timeout) as client:
+            while time.monotonic() < deadline:
+                if self.process is not None and self.process.poll() is not None:
+                    exit_code = self.process.returncode
+                    stdout_content = self.stdout_log.read_text() if self.stdout_log else ""
+                    stderr_content = self.stderr_log.read_text() if self.stderr_log else ""
+                    raise RuntimeError(
+                        f"Runtime process exited unexpectedly with code {exit_code}. "
+                        f"stdout: {stdout_content[-500:]} stderr: {stderr_content[-500:]}"
+                    )
+
+                try:
+                    response = await client.get(
+                        f"http://{self.config.runtime.host}:{self.config.runtime.port}/health"
+                    )
+                    if response.status_code == 200:
+                        data = response.json()
+                        if data.get("status") == "ok":
+                            self._readiness_time = time.monotonic()
+                            self.lifecycle.readiness_timestamp = datetime.now().isoformat()
+                            self.lifecycle.startup_duration = (
+                                self._readiness_time - self._start_time
+                            )
+                            self.state = RuntimeState.READY
+                            return
+                        elif data.get("status") == "loading":
+                            await asyncio.sleep(interval)
+                            continue
+                        else:
+                            await asyncio.sleep(interval)
+                            continue
+                    else:
+                        await asyncio.sleep(interval)
+                        continue
+                except httpx.ConnectError:
+                    await asyncio.sleep(interval)
+                    continue
+                except httpx.TimeoutException:
+                    await asyncio.sleep(interval)
+                    continue
+                except json.JSONDecodeError:
+                    await asyncio.sleep(interval)
+                    continue
+                except Exception:
+                    await asyncio.sleep(interval)
+                    continue
+
+        if self.process is not None and self.process.poll() is None:
+            self.stop()
+
+        raise TimeoutError(
+            f"Runtime did not become ready within {self.config.runtime.startup_timeout}s"
+        )
+
+    async def collect_metadata(self) -> dict[str, Any]:
+        """Collect runtime metadata after readiness."""
+        if self.state != RuntimeState.READY:
+            raise RuntimeError(f"Cannot collect metadata in state: {self.state}")
+
+        metadata = {}
+        request_timeout = self.config.runtime.request_timeout
+
+        async with httpx.AsyncClient(timeout=request_timeout) as client:
+            try:
+                response = await client.get(
+                    f"http://{self.config.runtime.host}:{self.config.runtime.port}/props"
+                )
+                if response.status_code == 200:
+                    metadata["props"] = response.json()
+            except Exception as e:
+                logger.debug(f"Failed to collect /props: {e}")
+
+            try:
+                response = await client.get(
+                    f"http://{self.config.runtime.host}:{self.config.runtime.port}/v1/models"
+                )
+                if response.status_code == 200:
+                    metadata["models"] = response.json()
+            except Exception as e:
+                logger.debug(f"Failed to collect /v1/models: {e}")
+
+        if "props" in metadata:
+            props = metadata["props"]
+            self.lifecycle.runtime_version = props.get("version")
+
+        return metadata
+
+    def stop(self) -> None:
+        """Stop the runtime process with signal escalation."""
+        if self.state in (RuntimeState.STOPPED, RuntimeState.FAILED):
+            return
+
+        if self.state == RuntimeState.CREATED:
+            self.state = RuntimeState.STOPPED
+            return
+
+        self.state = RuntimeState.STOPPING
+        self._shutdown_start_time = time.monotonic()
+
+        if self.process is None:
+            self._finalize_stop()
+            return
+
+        escalation_signals = [
+            (signal.SIGINT, "SIGINT"),
+            (signal.SIGTERM, "SIGTERM"),
+            (signal.SIGKILL, "SIGKILL"),
+        ]
+
+        shutdown_timeout = self.config.runtime.shutdown_timeout
+        deadline = self._shutdown_start_time + shutdown_timeout
+
+        for sig, sig_name in escalation_signals:
+            if self.process.poll() is not None:
+                break
+
+            if time.monotonic() >= deadline:
+                break
+
+            try:
+                if self.pgid is not None:
+                    os.killpg(self.pgid, sig)
+                else:
+                    self.process.send_signal(sig)
+            except ProcessLookupError:
+                break
+            except Exception as e:
+                logger.warning(f"Failed to send {sig_name}: {e}")
+
+            self.lifecycle.signal_escalation_history.append(
+                SignalEscalation(
+                    signal=sig_name,
+                    timestamp=datetime.now().isoformat(),
+                    success=True,
+                )
+            )
+
+            wait_time = min(2.0, deadline - time.monotonic())
+            if wait_time <= 0:
+                break
+
+            try:
+                self.process.wait(timeout=wait_time)
+                break
+            except subprocess.TimeoutExpired:
+                continue
+
+        self._finalize_stop()
+
+    def _finalize_stop(self) -> None:
+        """Finalize stop process and verify cleanup."""
+        if self.process is not None:
+            try:
+                exit_code = self.process.wait(timeout=1)
+                self.lifecycle.exit_code = exit_code
+            except subprocess.TimeoutExpired:
+                self.lifecycle.exit_code = None
+
+        self.lifecycle.final_state = RuntimeState.STOPPED
+
+        if self._shutdown_start_time and self._readiness_time:
+            self.lifecycle.shutdown_duration = time.monotonic() - self._shutdown_start_time
+
+        if self.process is not None and self.process.poll() is not None:
+            self.lifecycle.process_exit_verified = True
+
+        if self.pgid is not None:
+            try:
+                os.killpg(self.pgid, 0)
+                self.lifecycle.process_group_cleanup_verified = False
+            except ProcessLookupError:
+                self.lifecycle.process_group_cleanup_verified = True
+            except Exception:
+                self.lifecycle.process_group_cleanup_verified = False
+
+        self.lifecycle.port_release_verified = self.check_port_available()
+
+        if self._stdout_file:
+            self._stdout_file.close()
+        if self._stderr_file:
+            self._stderr_file.close()
+
+        if self.lifecycle.process_exit_verified and self.lifecycle.port_release_verified:
+            self.lifecycle.overall_status = "SUCCESS"
+        else:
+            self.lifecycle.overall_status = "PARTIAL_CLEANUP"
+
+        self.state = RuntimeState.STOPPED
+
+    async def run_lifecycle(self, hold_seconds: float = 0) -> LifecycleResult:
+        """Execute complete lifecycle: start, wait ready, collect metadata, stop."""
+        try:
+            self.start()
+            await self.wait_until_ready()
+            metadata = await self.collect_metadata()
+
+            if hold_seconds > 0:
+                await asyncio.sleep(hold_seconds)
+
+            self.stop()
+
+            if self.evidence_dir:
+                await self.persist_evidence(metadata)
+
+            return self.lifecycle
+        except Exception as e:
+            self.lifecycle.final_state = RuntimeState.FAILED
+            self.lifecycle.overall_status = "FAILED"
+            self.lifecycle.failure_reason = str(e)
+            self.stop()
+
+            if self.evidence_dir:
+                await self.persist_evidence({})
+
+            return self.lifecycle
+
+    async def persist_evidence(self, metadata: dict[str, Any]) -> None:
+        """Persist lifecycle evidence to disk."""
+        if not self.evidence_dir:
+            return
+
+        run_dir = Path(self.lifecycle.evidence_paths.get("configuration", "")).parent
+        if not run_dir.exists():
+            return
+
+        lifecycle_path = run_dir / "lifecycle.json"
+        lifecycle_path.write_text(json.dumps(self.lifecycle.to_dict(), indent=2))
+
+        metadata_path = run_dir / "metadata.json"
+        metadata_path.write_text(json.dumps(metadata, indent=2))
+
+        report_path = run_dir / "report.md"
+        report_path.write_text(self.generate_report())
+
+        self.lifecycle.evidence_paths["lifecycle"] = str(lifecycle_path)
+        self.lifecycle.evidence_paths["metadata"] = str(metadata_path)
+        self.lifecycle.evidence_paths["report"] = str(report_path)
+
+    def generate_report(self) -> str:
+        """Generate human-readable lifecycle report."""
+        lines = [
+            f"# Runtime Lifecycle Report",
+            f"",
+            f"**Run ID:** {self.lifecycle.run_id}",
+            f"**Model:** {self.lifecycle.model_name}",
+            f"**Runtime Binary:** {self.lifecycle.runtime_binary}",
+            f"**Runtime Version:** {self.lifecycle.runtime_version or 'unknown'}",
+            f"**Status:** {self.lifecycle.overall_status}",
+            f"**Final State:** {self.lifecycle.final_state.value}",
+            f"",
+            f"## Timing",
+            f"",
+        ]
+
+        if self.lifecycle.start_timestamp:
+            lines.append(f"- **Start:** {self.lifecycle.start_timestamp}")
+        if self.lifecycle.readiness_timestamp:
+            lines.append(f"- **Ready:** {self.lifecycle.readiness_timestamp}")
+        if self.lifecycle.startup_duration is not None:
+            lines.append(f"- **Startup Duration:** {self.lifecycle.startup_duration:.2f}s")
+        if self.lifecycle.shutdown_duration is not None:
+            lines.append(f"- **Shutdown Duration:** {self.lifecycle.shutdown_duration:.2f}s")
+
+        lines.extend([
+            f"",
+            f"## Process",
+            f"",
+            f"- **PID:** {self.lifecycle.pid or 'N/A'}",
+            f"- **PGID:** {self.lifecycle.pgid or 'N/A'}",
+            f"- **Exit Code:** {self.lifecycle.exit_code if self.lifecycle.exit_code is not None else 'N/A'}",
+            f"- **Termination Signal:** {self.lifecycle.termination_signal or 'N/A'}",
+            f"",
+            f"## Verification",
+            f"",
+            f"- **Process Exit Verified:** {'✓' if self.lifecycle.process_exit_verified else '✗'}",
+            f"- **Process Group Cleanup Verified:** {'✓' if self.lifecycle.process_group_cleanup_verified else '✗'}",
+            f"- **Port Release Verified:** {'✓' if self.lifecycle.port_release_verified else '✗'}",
+            f"",
+        ])
+
+        if self.lifecycle.signal_escalation_history:
+            lines.append("## Signal Escalation")
+            lines.append("")
+            for esc in self.lifecycle.signal_escalation_history:
+                status = "✓" if esc.success else "✗"
+                lines.append(f"- {esc.signal} at {esc.timestamp} [{status}]")
+            lines.append("")
+
+        if self.lifecycle.failure_reason:
+            lines.extend([
+                f"## Failure",
+                f"",
+                f"{self.lifecycle.failure_reason}",
+                f"",
+            ])
+
+        lines.extend([
+            f"## Evidence",
+            f"",
+        ])
+
+        for key, path in self.lifecycle.evidence_paths.items():
+            lines.append(f"- **{key}:** `{path}`")
+
+        return "\n".join(lines)
