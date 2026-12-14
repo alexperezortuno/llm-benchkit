@@ -9,11 +9,16 @@ Local-first benchmarking toolkit for evaluating and optimizing local LLM inferen
 - **Language**: Python 3.12+
 - **Package layout**: `src/llm_benchkit/`
 - **CLI framework**: Typer with Rich output
-- **Configuration**: Pydantic (future), YAML (future)
-- **Runtime communication**: HTTPX (future) to llama.cpp server
+- **Configuration**: Pydantic v2, YAML
+- **Runtime communication**: HTTPX to llama.cpp server
 - **Monitoring**: psutil, NVML (future)
 - **Storage**: SQLite (future)
 - **Documentation**: MkDocs Material
+
+## Feature Documentation
+
+- **Runtime Configuration**: `docs/features/runtime-configuration.md`
+- **Runtime Lifecycle**: `docs/features/runtime-lifecycle.md`
 
 ## Repository Structure
 
@@ -34,24 +39,40 @@ llm-benchkit/
 │   └── llm_benchkit/
 │       ├── __init__.py
 │       ├── __main__.py
-│       └── cli.py
+│       ├── cli.py
+│       ├── config.py
+│       └── runtime/
+│           ├── __init__.py
+│           ├── llamacpp.py
+│           └── exceptions.py
 ├── tests/
 │   ├── test_cli.py
+│   ├── test_config.py
+│   ├── test_runtime_args.py
+│   ├── test_runtime_cli.py
+│   ├── test_runtime_lifecycle.py
 │   ├── test_version.py
+│   ├── test_version_consistency.py
 │   └── evidence/
-│       └── BENCH-000/
+│       ├── BENCH-000/
+│       └── BENCH-001/
+│           └── corrections/
 └── docs/
     ├── index.md
     ├── getting-started.md
     ├── architecture.md
     ├── roadmap.md
     ├── benchmarking-methodology.md
+    ├── features/
+    │   ├── runtime-configuration.md
+    │   └── runtime-lifecycle.md
     ├── development/
     │   ├── agent-workflow.md
     │   └── testing.md
     └── tasks/
         ├── index.md
-        └── BENCH-000.md
+        ├── BENCH-000.md
+        └── BENCH-001.md
 ```
 
 ## Development Commands
@@ -128,8 +149,8 @@ Each task (BENCH-XXX) has:
 - Documentation
 - Operator validation gate
 
-**Current task**: BENCH-000 (Project Initialization)
-**Next task**: BENCH-001 (Runtime Lifecycle) — **requires explicit authorization**
+**Current task**: BENCH-001 (Runtime Lifecycle) — **HUMAN_VALIDATION_PENDING**
+**Next task**: BENCH-002 (Performance Benchmark Engine) — **requires explicit authorization**
 
 ## Human Validation Gates
 
@@ -197,23 +218,30 @@ Future agents should consult existing feature documentation before broad reposit
 - Fabricating missing measurements
 - Claiming physical validation on untested platforms
 
-## Current Implementation Status (BENCH-000)
+## Current Implementation Status (BENCH-001)
 
-### Implemented
+### Implemented (BENCH-000 + BENCH-001)
 - Python package with uv, src layout, version 0.1.0
 - CLI: `--help`, `--version`, `doctor` (human + JSON)
 - Environment detection: Python, OS, CPU, llama-server, nvidia-smi, powermetrics
 - Explicit runtime binary validation
 - MkDocs Material documentation structure
 - Test suite: CLI, version, doctor (human/JSON), binary validation
-- Ruff linting/formatting
+- Ruff linting/formatting (0 violations)
 - MIT license
 - Benchmarking methodology documentation (docs/benchmarking-methodology.md)
 - Roadmap documentation (docs/roadmap.md)
 - AGENTS.md (this file)
+- **Runtime configuration system** (Pydantic v2, YAML, env expansion, shard validation)
+- **Runtime lifecycle manager** (LlamaCppRuntime: state machine, process groups, signal escalation)
+- **CLI commands**: `runtime validate`, `runtime args`, `runtime check`
+- **Custom exception hierarchy** for precise error handling
+- **Evidence persistence** (per-run artifacts, JSON + Markdown reports)
+- **76 automated tests** covering all lifecycle scenarios
+- **Feature documentation**: runtime-configuration.md, runtime-lifecycle.md
+- **Task documentation**: BENCH-001.md with full acceptance criteria
 
 ### Not Implemented (Future Tasks)
-- Runtime lifecycle management (BENCH-001)
 - Performance benchmark engine (BENCH-002)
 - Hardware monitoring (BENCH-003)
 - Configuration matrix (BENCH-004)
