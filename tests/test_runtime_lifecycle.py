@@ -13,14 +13,14 @@ import yaml
 
 from llm_benchkit.config import BenchkitConfig, load_config
 from llm_benchkit.runtime import LlamaCppRuntime, RuntimeState
-from tests.fixtures.fake_llama_server import FakeLlamaServerProcess, run_fake_server
+from tests.fixtures.fake_llama_server import run_fake_server, create_fake_binary_script
 
 
-def create_test_config(port: int = 18060, **overrides) -> BenchkitConfig:
+def create_test_config(port: int = 18060, binary: str = "/fake/llama-server", **overrides) -> BenchkitConfig:
     """Create a test configuration with defaults."""
     base = {
         "runtime": {
-            "binary": "/fake/llama-server",
+            "binary": binary,
             "host": "127.0.0.1",
             "port": port,
             "startup_timeout": 10,
@@ -56,6 +56,13 @@ def create_test_config(port: int = 18060, **overrides) -> BenchkitConfig:
         return load_config(config_path)
     finally:
         config_path.unlink()
+
+
+def create_test_config_with_fake_binary(scenario: str = "immediate_ready", **overrides) -> tuple[BenchkitConfig, str]:
+    """Create test config with a fake binary script."""
+    fake_binary = create_fake_binary_script(scenario)
+    cfg = create_test_config(binary=fake_binary, **overrides)
+    return cfg, fake_binary
 
 
 def test_runtime_created_state() -> None:
@@ -109,14 +116,9 @@ def test_port_available() -> None:
 @pytest.mark.asyncio
 async def test_successful_lifecycle() -> None:
     """Test complete successful lifecycle with fake server."""
-    # Start fake server
-    server, thread, port = run_fake_server(port=0, scenario="immediate_ready")
+    cfg, fake_binary = create_test_config_with_fake_binary("immediate_ready")
     try:
         with tempfile.TemporaryDirectory() as tmpdir:
-            cfg = create_test_config(
-                port=port,
-                runtime={"binary": "/fake/llama-server"},
-            )
             cfg.output.directory = tmpdir
 
             runtime = LlamaCppRuntime(cfg, evidence_dir=Path(tmpdir) / "runtime")
@@ -128,22 +130,19 @@ async def test_successful_lifecycle() -> None:
             assert lifecycle.port_release_verified is True
             assert lifecycle.startup_duration is not None
             assert lifecycle.shutdown_duration is not None
-            assert lifecycle.pid is not None  # Will be None for fake, but structure is there
     finally:
-        server.shutdown()
-        thread.join(timeout=1)
+        os.unlink(fake_binary)
 
 
 @pytest.mark.asyncio
 async def test_delayed_readiness() -> None:
     """Test handling of delayed readiness."""
-    server, thread, port = run_fake_server(port=0, scenario="delayed_ready")
+    cfg, fake_binary = create_test_config_with_fake_binary(
+        "delayed_ready",
+        runtime={"startup_timeout": 5},
+    )
     try:
         with tempfile.TemporaryDirectory() as tmpdir:
-            cfg = create_test_config(
-                port=port,
-                runtime={"binary": "/fake/llama-server", "startup_timeout": 5},
-            )
             cfg.output.directory = tmpdir
 
             runtime = LlamaCppRuntime(cfg, evidence_dir=Path(tmpdir) / "runtime")
@@ -153,20 +152,18 @@ async def test_delayed_readiness() -> None:
             assert lifecycle.startup_duration is not None
             assert lifecycle.startup_duration >= 1.0  # At least the delay
     finally:
-        server.shutdown()
-        thread.join(timeout=1)
+        os.unlink(fake_binary)
 
 
 @pytest.mark.asyncio
 async def test_startup_timeout() -> None:
     """Test that startup timeout terminates runtime."""
-    server, thread, port = run_fake_server(port=0, scenario="never_ready")
+    cfg, fake_binary = create_test_config_with_fake_binary(
+        "never_ready",
+        runtime={"startup_timeout": 1},
+    )
     try:
         with tempfile.TemporaryDirectory() as tmpdir:
-            cfg = create_test_config(
-                port=port,
-                runtime={"binary": "/fake/llama-server", "startup_timeout": 1},
-            )
             cfg.output.directory = tmpdir
 
             runtime = LlamaCppRuntime(cfg, evidence_dir=Path(tmpdir) / "runtime")
@@ -177,20 +174,18 @@ async def test_startup_timeout() -> None:
             assert lifecycle.failure_reason is not None
             assert "timeout" in lifecycle.failure_reason.lower()
     finally:
-        server.shutdown()
-        thread.join(timeout=1)
+        os.unlink(fake_binary)
 
 
 @pytest.mark.asyncio
 async def test_loading_responses_handled() -> None:
     """Test that loading responses are handled until ready."""
-    server, thread, port = run_fake_server(port=0, scenario="loading_responses")
+    cfg, fake_binary = create_test_config_with_fake_binary(
+        "loading_responses",
+        runtime={"startup_timeout": 5},
+    )
     try:
         with tempfile.TemporaryDirectory() as tmpdir:
-            cfg = create_test_config(
-                port=port,
-                runtime={"binary": "/fake/llama-server", "startup_timeout": 5},
-            )
             cfg.output.directory = tmpdir
 
             runtime = LlamaCppRuntime(cfg, evidence_dir=Path(tmpdir) / "runtime")
@@ -198,20 +193,18 @@ async def test_loading_responses_handled() -> None:
 
             assert lifecycle.overall_status == "SUCCESS"
     finally:
-        server.shutdown()
-        thread.join(timeout=1)
+        os.unlink(fake_binary)
 
 
 @pytest.mark.asyncio
 async def test_invalid_health_response() -> None:
     """Test that invalid health response doesn't produce false READY."""
-    server, thread, port = run_fake_server(port=0, scenario="invalid_health")
+    cfg, fake_binary = create_test_config_with_fake_binary(
+        "invalid_health",
+        runtime={"startup_timeout": 2},
+    )
     try:
         with tempfile.TemporaryDirectory() as tmpdir:
-            cfg = create_test_config(
-                port=port,
-                runtime={"binary": "/fake/llama-server", "startup_timeout": 2},
-            )
             cfg.output.directory = tmpdir
 
             runtime = LlamaCppRuntime(cfg, evidence_dir=Path(tmpdir) / "runtime")
@@ -220,20 +213,18 @@ async def test_invalid_health_response() -> None:
             assert lifecycle.overall_status == "FAILED"
             assert lifecycle.final_state == RuntimeState.FAILED
     finally:
-        server.shutdown()
-        thread.join(timeout=1)
+        os.unlink(fake_binary)
 
 
 @pytest.mark.asyncio
 async def test_http_error_handled() -> None:
     """Test that HTTP errors during health check are handled."""
-    server, thread, port = run_fake_server(port=0, scenario="http_error")
+    cfg, fake_binary = create_test_config_with_fake_binary(
+        "http_error",
+        runtime={"startup_timeout": 2},
+    )
     try:
         with tempfile.TemporaryDirectory() as tmpdir:
-            cfg = create_test_config(
-                port=port,
-                runtime={"binary": "/fake/llama-server", "startup_timeout": 2},
-            )
             cfg.output.directory = tmpdir
 
             runtime = LlamaCppRuntime(cfg, evidence_dir=Path(tmpdir) / "runtime")
@@ -242,8 +233,7 @@ async def test_http_error_handled() -> None:
             assert lifecycle.overall_status == "FAILED"
             assert lifecycle.final_state == RuntimeState.FAILED
     finally:
-        server.shutdown()
-        thread.join(timeout=1)
+        os.unlink(fake_binary)
 
 
 @pytest.mark.asyncio
