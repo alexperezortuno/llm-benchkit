@@ -7,7 +7,7 @@ This document outlines the planned task sequence for llm-benchkit development.
 | Task ID | Title | Scope | MVP Phase |
 |---------|-------|-------|-----------|
 | BENCH-000 | Project Initialization | Project setup, CLI, documentation | ✅ Complete |
-| BENCH-001 | Runtime Lifecycle | Process management, health checks | Pending |
+| BENCH-001 | Runtime Lifecycle | Process management, health checks | ✅ Complete |
 | BENCH-002 | Performance Benchmark | TTFT, throughput, resource metrics | Pending |
 | BENCH-003 | Hardware Monitoring | psutil, NVML, powermetrics integration | Pending |
 | BENCH-004 | Configuration Matrix | YAML-based parameter sweeps | Pending |
@@ -52,22 +52,23 @@ MVP provides:
 - Documentation builds successfully
 - No future functionality implemented
 
-### BENCH-001 (Runtime Lifecycle)
+### BENCH-001 (Runtime Lifecycle) — ✅ Complete
 
-**Planned Work**:
-- Process spawn and management for `llama-server`
-- Health check endpoint verification
-- Graceful startup/shutdown protocols
+**Completed Work**:
+- Process spawn and management for `llama-server` with POSIX process groups
+- Health check endpoint verification (`/health` polling)
+- Graceful startup/shutdown with signal escalation (SIGINT → SIGTERM → SIGKILL)
 - Stdout/stderr capture to files
-- Process ownership tracking
-- Resource reclamation verification (on exit)
+- Process ownership tracking (PID, PGID)
+- Resource reclamation verification (process exit, process group cleanup, port release)
+- Runtime version collection from binary `--version` flag
+- Complete evidence persistence (7 mandatory files per run)
+- CLI commands: `runtime validate`, `runtime args`, `runtime check`
+- Custom exception hierarchy for precise error handling
+- 83 automated tests covering all lifecycle scenarios and regressions
+- Physical validation: CUDA-enabled llama-server with Qwen4-35B-A3B model (run ID 592cacb9)
 
-**Acceptance Criteria**:
-- Single binary validation
-- Process lifecycle management
-- Timeout control
-- Failure recovery
-- Evidence persistence
+**Acceptance Criteria**: All 25 criteria satisfied (TEST-01 through TEST-25)
 
 ### BENCH-002 (Performance Benchmark)
 

@@ -353,6 +353,44 @@ def runtime_args(
         console.print(f"  [{i}] {arg}")
 
 
+def _print_lifecycle_result(lifecycle) -> bool:
+    """Print human-readable lifecycle result. Return True if successful."""
+    status_messages = {
+        "SUCCESS": ("[green]✓ Lifecycle check completed successfully[/green]", True),
+        "PARTIAL_CLEANUP": (
+            "[yellow]⚠ Lifecycle check completed with cleanup issues[/yellow]",
+            True,
+        ),
+        "EVIDENCE_FAILED": (
+            "[red]✗ Lifecycle check failed: evidence persistence error[/red]",
+            False,
+        ),
+    }
+    default_msg = ("[red]✗ Lifecycle check failed[/red]", False)
+    msg, is_success = status_messages.get(lifecycle.overall_status, default_msg)
+    console.print(msg)
+
+    console.print(f"  Run ID: {lifecycle.run_id}")
+    console.print(f"  Status: {lifecycle.overall_status}")
+    console.print(f"  Final State: {lifecycle.final_state.value}")
+    if lifecycle.startup_duration is not None:
+        console.print(f"  Startup Duration: {lifecycle.startup_duration:.2f}s")
+    if lifecycle.shutdown_duration is not None:
+        console.print(f"  Shutdown Duration: {lifecycle.shutdown_duration:.2f}s")
+    console.print(f"  Process Exit Verified: {'✓' if lifecycle.process_exit_verified else '✗'}")
+    console.print(
+        f"  Process Group Cleanup: {'✓' if lifecycle.process_group_cleanup_verified else '✗'}"
+    )
+    console.print(f"  Port Release Verified: {'✓' if lifecycle.port_release_verified else '✗'}")
+    if lifecycle.failure_reason:
+        console.print(f"  Failure: {lifecycle.failure_reason}")
+
+    if lifecycle.evidence_paths:
+        console.print(f"  Evidence: {lifecycle.evidence_paths.get('report', 'N/A')}")
+
+    return is_success
+
+
 @runtime_app.command("check")
 def runtime_check(
     config: Annotated[
@@ -408,32 +446,7 @@ def runtime_check(
         typer.echo(json.dumps(result, indent=2))
         return
 
-    if lifecycle.overall_status == "SUCCESS":
-        console.print("[green]✓ Lifecycle check completed successfully[/green]")
-    elif lifecycle.overall_status == "PARTIAL_CLEANUP":
-        console.print("[yellow]⚠ Lifecycle check completed with cleanup issues[/yellow]")
-    else:
-        console.print("[red]✗ Lifecycle check failed[/red]")
-
-    console.print(f"  Run ID: {lifecycle.run_id}")
-    console.print(f"  Status: {lifecycle.overall_status}")
-    console.print(f"  Final State: {lifecycle.final_state.value}")
-    if lifecycle.startup_duration is not None:
-        console.print(f"  Startup Duration: {lifecycle.startup_duration:.2f}s")
-    if lifecycle.shutdown_duration is not None:
-        console.print(f"  Shutdown Duration: {lifecycle.shutdown_duration:.2f}s")
-    console.print(f"  Process Exit Verified: {'✓' if lifecycle.process_exit_verified else '✗'}")
-    console.print(
-        f"  Process Group Cleanup: {'✓' if lifecycle.process_group_cleanup_verified else '✗'}"
-    )
-    console.print(f"  Port Release Verified: {'✓' if lifecycle.port_release_verified else '✗'}")
-    if lifecycle.failure_reason:
-        console.print(f"  Failure: {lifecycle.failure_reason}")
-
-    if lifecycle.evidence_paths:
-        console.print(f"  Evidence: {lifecycle.evidence_paths.get('report', 'N/A')}")
-
-    if lifecycle.overall_status != "SUCCESS":
+    if not _print_lifecycle_result(lifecycle):
         raise typer.Exit(1)
 
 

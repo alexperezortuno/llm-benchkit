@@ -159,3 +159,12 @@ class MetadataStateError(RuntimeError):
     def __init__(self, state: str) -> None:
         self.state = state
         super().__init__(f"Cannot collect metadata in state: {state}")
+
+
+class EvidencePersistenceError(RuntimeError):
+    """Failed to persist mandatory evidence files."""
+
+    def __init__(self, cause: Exception, run_dir: Path) -> None:
+        self.cause = cause
+        self.run_dir = Path(run_dir)
+        super().__init__(f"Failed to persist mandatory evidence to {self.run_dir}: {cause}")

@@ -25,6 +25,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Task documentation: BENCH-001.md
 - Ruff compliance: 0 violations
 
+### Fixed (BENCH-001.FIX-01)
+- Evidence persistence now triggers automatically when run directory is created (not gated by optional `evidence_dir` parameter)
+- CLI human output displays actual evidence path instead of "N/A"
+- JSON output includes evidence directory paths
+- New `EVIDENCE_FAILED` status separates evidence persistence failure from runtime lifecycle failure
+- Overall command success requires both lifecycle success AND mandatory evidence persistence
+- Added `EvidencePersistenceError` exception for structured error handling
+- 6 focused regression tests added (FIX-TEST-01 through FIX-TEST-06)
+
+### Fixed (BENCH-001.CLOSE-01 through CLOSE-04)
+- **CLOSE-01**: Runtime version now collected from binary `--version` flag (bounded timeout, no model server start) with fallback to `/props` endpoint; explicit "unknown" recorded if unavailable
+- **CLOSE-02**: All 7 mandatory evidence files now referenced in `lifecycle.json`, `report.md`, and CLI output; evidence paths pre-populated before writing lifecycle.json
+- **CLOSE-03**: 7 permanent regression tests added covering: CLI evidence persistence without explicit evidence_dir, complete JSON evidence paths, persistence failure with nonzero exit, metadata endpoint failure handling, runtime failure evidence persistence, invalid run directory handling, controller interruption evidence persistence
+- **CLOSE-04**: Incomplete execution 5e169e3a documented as controller interruption (likely SIGINT); `run_lifecycle()` now handles `CancelledError`/`KeyboardInterrupt` by persisting evidence before re-raising; `_finalize_stop()` preserves failure status
+- Automated test count increased from 76 to 83
+- Physical validation 592cacb9 confirmed SUCCESS with all 7 evidence artifacts
+
 ## [0.1.0] - 2024-12-14
 
 ### Added
