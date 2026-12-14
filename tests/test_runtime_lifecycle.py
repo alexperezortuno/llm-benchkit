@@ -67,14 +67,14 @@ def create_test_config_with_fake_binary(scenario: str = "immediate_ready", **ove
 
 def test_runtime_created_state() -> None:
     """Test initial runtime state."""
-    cfg = create_test_config()
+    cfg = create_test_config(binary="/fake/llama-server")
     runtime = LlamaCppRuntime(cfg)
     assert runtime.state == RuntimeState.CREATED
 
 
 def test_validate_binary_missing() -> None:
     """Test binary validation fails for missing binary."""
-    cfg = create_test_config()
+    cfg = create_test_config(binary="/fake/llama-server")
     runtime = LlamaCppRuntime(cfg)
 
     with pytest.raises(FileNotFoundError):
@@ -83,7 +83,7 @@ def test_validate_binary_missing() -> None:
 
 def test_validate_model_missing() -> None:
     """Test model validation fails for missing model."""
-    cfg = create_test_config()
+    cfg = create_test_config(binary="/fake/llama-server")
     runtime = LlamaCppRuntime(cfg)
 
     with pytest.raises(FileNotFoundError):
@@ -95,7 +95,7 @@ def test_port_conflict_detection() -> None:
     # Start a real server on a port
     server, thread, port = run_fake_server(port=0)
     try:
-        cfg = create_test_config(port=port)
+        cfg = create_test_config(port=port, binary="/fake/llama-server")
         runtime = LlamaCppRuntime(cfg)
 
         assert runtime.check_port_available() is False
@@ -106,7 +106,7 @@ def test_port_conflict_detection() -> None:
 
 def test_port_available() -> None:
     """Test that free port is detected as available."""
-    cfg = create_test_config(port=19999)  # Unlikely to be used
+    cfg = create_test_config(port=19999, binary="/fake/llama-server")  # Unlikely to be used
     runtime = LlamaCppRuntime(cfg)
 
     # Port should be available
@@ -286,13 +286,9 @@ async def test_shutdown_escalation() -> None:
 @pytest.mark.asyncio
 async def test_process_group_cleanup() -> None:
     """Test that process group cleanup is verified."""
-    server, thread, port = run_fake_server(port=0, scenario="immediate_ready")
+    cfg, fake_binary = create_test_config_with_fake_binary("immediate_ready")
     try:
         with tempfile.TemporaryDirectory() as tmpdir:
-            cfg = create_test_config(
-                port=port,
-                runtime={"binary": "/fake/llama-server"},
-            )
             cfg.output.directory = tmpdir
 
             runtime = LlamaCppRuntime(cfg, evidence_dir=Path(tmpdir) / "runtime")
@@ -301,8 +297,7 @@ async def test_process_group_cleanup() -> None:
             # Process group cleanup should be verified (fake server has no process group)
             assert lifecycle.process_group_cleanup_verified is not None
     finally:
-        server.shutdown()
-        thread.join(timeout=1)
+        os.unlink(fake_binary)
 
 
 @pytest.mark.asyncio
@@ -327,55 +322,57 @@ async def test_idempotent_cleanup() -> None:
 @pytest.mark.asyncio
 async def test_evidence_persistence() -> None:
     """Test that evidence is persisted for both success and failure."""
-    with tempfile.TemporaryDirectory() as tmpdir:
-        cfg = create_test_config(runtime={"binary": "/fake/llama-server", "startup_timeout": 1})
-        cfg.output.directory = tmpdir
+    cfg, fake_binary = create_test_config_with_fake_binary("immediate_ready")
+    try:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            cfg.output.directory = tmpdir
 
-        runtime = LlamaCppRuntime(cfg, evidence_dir=Path(tmpdir) / "runtime")
-        lifecycle = await runtime.run_lifecycle()
+            runtime = LlamaCppRuntime(cfg, evidence_dir=Path(tmpdir) / "runtime")
+            lifecycle = await runtime.run_lifecycle()
 
-        evidence_dir = Path(tmpdir) / "runtime"
-        run_dirs = list(evidence_dir.glob("*/"))
+            evidence_dir = Path(tmpdir) / "runtime"
+            run_dirs = list(evidence_dir.glob("*/"))
 
-        assert len(run_dirs) == 1
-        run_dir = run_dirs[0]
+            assert len(run_dirs) == 1
+            run_dir = run_dirs[0]
 
-        assert (run_dir / "configuration.json").exists()
-        assert (run_dir / "arguments.json").exists()
-        assert (run_dir / "lifecycle.json").exists()
-        assert (run_dir / "report.md").exists()
+            assert (run_dir / "configuration.json").exists()
+            assert (run_dir / "arguments.json").exists()
+            assert (run_dir / "lifecycle.json").exists()
+            assert (run_dir / "report.md").exists()
+    finally:
+        os.unlink(fake_binary)
 
 
 @pytest.mark.asyncio
 async def test_unique_evidence_directories() -> None:
     """Test that each run gets a unique evidence directory."""
-    with tempfile.TemporaryDirectory() as tmpdir:
-        cfg = create_test_config(runtime={"binary": "/fake/llama-server", "startup_timeout": 1})
-        cfg.output.directory = tmpdir
+    cfg, fake_binary = create_test_config_with_fake_binary("immediate_ready")
+    try:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            cfg.output.directory = tmpdir
 
-        runtime1 = LlamaCppRuntime(cfg, evidence_dir=Path(tmpdir) / "runtime")
-        await runtime1.run_lifecycle()
+            runtime1 = LlamaCppRuntime(cfg, evidence_dir=Path(tmpdir) / "runtime")
+            await runtime1.run_lifecycle()
 
-        runtime2 = LlamaCppRuntime(cfg, evidence_dir=Path(tmpdir) / "runtime")
-        await runtime2.run_lifecycle()
+            runtime2 = LlamaCppRuntime(cfg, evidence_dir=Path(tmpdir) / "runtime")
+            await runtime2.run_lifecycle()
 
-        evidence_dir = Path(tmpdir) / "runtime"
-        run_dirs = list(evidence_dir.glob("*/"))
+            evidence_dir = Path(tmpdir) / "runtime"
+            run_dirs = list(evidence_dir.glob("*/"))
 
-        assert len(run_dirs) == 2
-        assert run_dirs[0] != run_dirs[1]
+            assert len(run_dirs) == 2
+            assert run_dirs[0] != run_dirs[1]
+    finally:
+        os.unlink(fake_binary)
 
 
 @pytest.mark.asyncio
 async def test_metadata_collection() -> None:
     """Test metadata collection after readiness."""
-    server, thread, port = run_fake_server(port=0, scenario="immediate_ready")
+    cfg, fake_binary = create_test_config_with_fake_binary("immediate_ready")
     try:
         with tempfile.TemporaryDirectory() as tmpdir:
-            cfg = create_test_config(
-                port=port,
-                runtime={"binary": "/fake/llama-server"},
-            )
             cfg.output.directory = tmpdir
 
             runtime = LlamaCppRuntime(cfg, evidence_dir=Path(tmpdir) / "runtime")
@@ -388,8 +385,7 @@ async def test_metadata_collection() -> None:
                 # Metadata may be empty if endpoints not available
                 assert isinstance(metadata, dict)
     finally:
-        server.shutdown()
-        thread.join(timeout=1)
+        os.unlink(fake_binary)
 
 
 def test_lifecycle_result_to_dict() -> None:
