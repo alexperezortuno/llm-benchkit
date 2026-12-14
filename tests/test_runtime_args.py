@@ -46,7 +46,7 @@ def create_test_config(**overrides) -> BenchkitConfig:
         else:
             base[key] = value
 
-    with tempfile.NamedTemporaryFile(mode="w", suffix=".yaml", delete=False) as f:
+    with tempfile.NamedTemporaryFile(encoding="utf-8", mode="w", suffix=".yaml", delete=False) as f:
         yaml.dump(base, f)
         config_path = Path(f.name)
 
@@ -121,7 +121,9 @@ def test_optional_flags_omitted() -> None:
     runtime = LlamaCppRuntime(cfg)
     args = runtime.build_args()
 
-    assert "-np" not in args
+    # -np is always included when parallel >= 1 (per spec)
+    assert "-np" in args
+    assert args[args.index("-np") + 1] == "1"
     assert "--parallel" not in args
     assert "-fa" not in args
     assert "--flash-attn" not in args

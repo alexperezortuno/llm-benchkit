@@ -1,6 +1,5 @@
 """Tests for configuration loading and validation."""
 
-import os
 import tempfile
 from pathlib import Path
 
@@ -36,7 +35,7 @@ def test_load_valid_config() -> None:
         },
     }
 
-    with tempfile.NamedTemporaryFile(mode="w", suffix=".yaml", delete=False) as f:
+    with tempfile.NamedTemporaryFile(encoding="utf-8", mode="w", suffix=".yaml", delete=False) as f:
         yaml.dump(config_data, f)
         config_path = Path(f.name)
 
@@ -51,7 +50,7 @@ def test_load_valid_config() -> None:
 
 def test_reject_invalid_yaml() -> None:
     """Test that invalid YAML is rejected."""
-    with tempfile.NamedTemporaryFile(mode="w", suffix=".yaml", delete=False) as f:
+    with tempfile.NamedTemporaryFile(encoding="utf-8", mode="w", suffix=".yaml", delete=False) as f:
         f.write("invalid: yaml: [")
         config_path = Path(f.name)
 
@@ -71,7 +70,7 @@ def test_reject_unknown_fields() -> None:
         "unknown_field": "should_fail",
     }
 
-    with tempfile.NamedTemporaryFile(mode="w", suffix=".yaml", delete=False) as f:
+    with tempfile.NamedTemporaryFile(encoding="utf-8", mode="w", suffix=".yaml", delete=False) as f:
         yaml.dump(config_data, f)
         config_path = Path(f.name)
 
@@ -90,7 +89,7 @@ def test_environment_variable_expansion() -> None:
         "parameters": {"context": 4096, "batch": 512, "ubatch": 128, "threads": 4, "gpu_layers": 0},
     }
 
-    with tempfile.NamedTemporaryFile(mode="w", suffix=".yaml", delete=False) as f:
+    with tempfile.NamedTemporaryFile(encoding="utf-8", mode="w", suffix=".yaml", delete=False) as f:
         yaml.dump(config_data, f)
         config_path = Path(f.name)
 
@@ -111,7 +110,7 @@ def test_missing_environment_variable() -> None:
         "parameters": {"context": 4096, "batch": 512, "ubatch": 128, "threads": 4, "gpu_layers": 0},
     }
 
-    with tempfile.NamedTemporaryFile(mode="w", suffix=".yaml", delete=False) as f:
+    with tempfile.NamedTemporaryFile(encoding="utf-8", mode="w", suffix=".yaml", delete=False) as f:
         yaml.dump(config_data, f)
         config_path = Path(f.name)
 
@@ -130,7 +129,7 @@ def test_reject_non_loopback_host() -> None:
         "parameters": {"context": 4096, "batch": 512, "ubatch": 128, "threads": 4, "gpu_layers": 0},
     }
 
-    with tempfile.NamedTemporaryFile(mode="w", suffix=".yaml", delete=False) as f:
+    with tempfile.NamedTemporaryFile(encoding="utf-8", mode="w", suffix=".yaml", delete=False) as f:
         yaml.dump(config_data, f)
         config_path = Path(f.name)
 
@@ -161,7 +160,7 @@ def test_validate_positive_values() -> None:
 
     for invalid in invalid_configs:
         config_data = {**base_config, **invalid}
-        with tempfile.NamedTemporaryFile(mode="w", suffix=".yaml", delete=False) as f:
+        with tempfile.NamedTemporaryFile(encoding="utf-8", mode="w", suffix=".yaml", delete=False) as f:
             yaml.dump(config_data, f)
             config_path = Path(f.name)
         try:
@@ -179,7 +178,7 @@ def test_ubatch_not_exceed_batch() -> None:
         "parameters": {"context": 4096, "batch": 256, "ubatch": 512, "threads": 4, "gpu_layers": 0},
     }
 
-    with tempfile.NamedTemporaryFile(mode="w", suffix=".yaml", delete=False) as f:
+    with tempfile.NamedTemporaryFile(encoding="utf-8", mode="w", suffix=".yaml", delete=False) as f:
         yaml.dump(config_data, f)
         config_path = Path(f.name)
 
@@ -198,7 +197,7 @@ def test_gpu_layers_zero_allowed() -> None:
         "parameters": {"context": 4096, "batch": 512, "ubatch": 128, "threads": 4, "gpu_layers": 0},
     }
 
-    with tempfile.NamedTemporaryFile(mode="w", suffix=".yaml", delete=False) as f:
+    with tempfile.NamedTemporaryFile(encoding="utf-8", mode="w", suffix=".yaml", delete=False) as f:
         yaml.dump(config_data, f)
         config_path = Path(f.name)
 
@@ -219,7 +218,7 @@ def test_flash_attn_validation() -> None:
 
     for valid in ["on", "off", "auto"]:
         config_data = {**base_config, "parameters": {**base_config["parameters"], "flash_attn": valid}}
-        with tempfile.NamedTemporaryFile(mode="w", suffix=".yaml", delete=False) as f:
+        with tempfile.NamedTemporaryFile(encoding="utf-8", mode="w", suffix=".yaml", delete=False) as f:
             yaml.dump(config_data, f)
             config_path = Path(f.name)
         try:
@@ -229,7 +228,7 @@ def test_flash_attn_validation() -> None:
             config_path.unlink()
 
     config_data = {**base_config, "parameters": {**base_config["parameters"], "flash_attn": "invalid"}}
-    with tempfile.NamedTemporaryFile(mode="w", suffix=".yaml", delete=False) as f:
+    with tempfile.NamedTemporaryFile(encoding="utf-8", mode="w", suffix=".yaml", delete=False) as f:
         yaml.dump(config_data, f)
         config_path = Path(f.name)
     try:
@@ -255,7 +254,7 @@ def test_moe_cache_cpu_share_requires_cache() -> None:
         },
     }
 
-    with tempfile.NamedTemporaryFile(mode="w", suffix=".yaml", delete=False) as f:
+    with tempfile.NamedTemporaryFile(encoding="utf-8", mode="w", suffix=".yaml", delete=False) as f:
         yaml.dump(config_data, f)
         config_path = Path(f.name)
 
@@ -276,7 +275,7 @@ def test_moe_cache_cpu_share_bounds() -> None:
 
     for invalid in [-0.1, 1.1]:
         config_data = {**base_config, "parameters": {**base_config["parameters"], "moe_cache_cpu_share": invalid}}
-        with tempfile.NamedTemporaryFile(mode="w", suffix=".yaml", delete=False) as f:
+        with tempfile.NamedTemporaryFile(encoding="utf-8", mode="w", suffix=".yaml", delete=False) as f:
             yaml.dump(config_data, f)
             config_path = Path(f.name)
         try:
@@ -301,7 +300,7 @@ def test_cache_type_non_empty() -> None:
         },
     }
 
-    with tempfile.NamedTemporaryFile(mode="w", suffix=".yaml", delete=False) as f:
+    with tempfile.NamedTemporaryFile(encoding="utf-8", mode="w", suffix=".yaml", delete=False) as f:
         yaml.dump(config_data, f)
         config_path = Path(f.name)
 
@@ -327,7 +326,7 @@ def test_extra_args_type_validation() -> None:
         },
     }
 
-    with tempfile.NamedTemporaryFile(mode="w", suffix=".yaml", delete=False) as f:
+    with tempfile.NamedTemporaryFile(encoding="utf-8", mode="w", suffix=".yaml", delete=False) as f:
         yaml.dump(config_data, f)
         config_path = Path(f.name)
 

@@ -21,7 +21,7 @@ def expand_env_var(value: str) -> str:
         if var_name not in os.environ:
             raise PydanticCustomError(
                 "env_var_not_found",
-                "Environment variable '{var_name}' not found",
+                f"Environment variable '{var_name}' not found",
                 {"var_name": var_name},
             )
         return os.environ[var_name]
@@ -97,7 +97,7 @@ class ParametersConfig(BaseModel):
         if v not in valid:
             raise PydanticCustomError(
                 "invalid_flash_attn",
-                "flash_attn must be one of: {valid}",
+                f"flash_attn must be one of: {valid}",
                 {"valid": valid},
             )
         return v
@@ -155,13 +155,13 @@ class BenchkitConfig(BaseModel):
                     if not shard_path.exists():
                         raise PydanticCustomError(
                             "missing_model_shard",
-                            "Missing model shard: {shard_path}",
+                            f"Missing model shard: {shard_path}",
                             {"shard_path": str(shard_path)},
                         )
                     if not os.access(shard_path, os.R_OK):
                         raise PydanticCustomError(
                             "unreadable_model_shard",
-                            "Model shard not readable: {shard_path}",
+                            f"Model shard not readable: {shard_path}",
                             {"shard_path": str(shard_path)},
                         )
         return self
@@ -175,7 +175,7 @@ def load_config(path: str | Path) -> BenchkitConfig:
     if not config_path.exists():
         raise FileNotFoundError(f"Configuration file not found: {config_path}")
 
-    with config_path.open("r") as f:
+    with config_path.open("r", encoding="utf-8") as f:
         data = yaml.safe_load(f)
 
     if data is None:
@@ -192,7 +192,7 @@ def load_config_with_env(path: str | Path, env: dict[str, str] | None = None) ->
     if not config_path.exists():
         raise FileNotFoundError(f"Configuration file not found: {config_path}")
 
-    with config_path.open("r") as f:
+    with config_path.open("r", encoding="utf-8") as f:
         content = f.read()
 
     if env is not None:

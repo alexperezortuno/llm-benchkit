@@ -53,7 +53,7 @@ def create_valid_config(config_path: Path, **overrides) -> None:
         else:
             base[key] = value
 
-    with config_path.open("w") as f:
+    with config_path.open("w", encoding="utf-8") as f:
         yaml.dump(base, f)
 
 

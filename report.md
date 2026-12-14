@@ -1,8 +1,8 @@
 # Runtime Lifecycle Report
 
-**Run ID:** 0c37a8e4
+**Run ID:** 05e2035a
 **Model:** test-model
-**Runtime Binary:** /fake/llama-server
+**Runtime Binary:** /tmp/tmp1mzdfrif.py
 **Runtime Version:** unknown
 **Status:** FAILED
 **Final State:** FAILED
@@ -25,6 +25,6 @@
 
 ## Failure
 
-Runtime binary not found: /fake/llama-server
+Failed to verify runtime flags: Runtime binary missing required flags: ['-m', '--host', '--port', '-ngl', '-t', '-c', '-b', '-ub', '-fa', '-ctk', '-ctv', '-np']. Check llama.cpp version compatibility.
 
 ## Evidence

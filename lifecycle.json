@@ -1,8 +1,8 @@
 {
   "schema_version": "1.0",
-  "run_id": "0c37a8e4",
+  "run_id": "05e2035a",
   "model_name": "test-model",
-  "runtime_binary": "/fake/llama-server",
+  "runtime_binary": "/tmp/tmp1mzdfrif.py",
   "runtime_version": null,
   "effective_args": [],
   "pid": null,
@@ -19,6 +19,6 @@
   "process_group_cleanup_verified": false,
   "port_release_verified": false,
   "overall_status": "FAILED",
-  "failure_reason": "Runtime binary not found: /fake/llama-server",
+  "failure_reason": "Failed to verify runtime flags: Runtime binary missing required flags: ['-m', '--host', '--port', '-ngl', '-t', '-c', '-b', '-ub', '-fa', '-ctk', '-ctv', '-np']. Check llama.cpp version compatibility.",
   "evidence_paths": {}
 }

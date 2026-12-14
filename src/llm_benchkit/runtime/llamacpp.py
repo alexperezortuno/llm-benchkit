@@ -10,18 +10,18 @@ import time
 import uuid
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
-from enum import Enum
+from enum import StrEnum
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 import httpx
 
-from llm_benchkit.config import BenchkitConfig, ParametersConfig
+from llm_benchkit.config import BenchkitConfig
 
 logger = logging.getLogger(__name__)
 
 
-class RuntimeState(str, Enum):
+class RuntimeState(StrEnum):
     """Runtime lifecycle states."""
 
     CREATED = "CREATED"
@@ -49,23 +49,23 @@ class LifecycleResult:
     run_id: str = field(default_factory=lambda: str(uuid.uuid4())[:8])
     model_name: str = ""
     runtime_binary: str = ""
-    runtime_version: Optional[str] = None
+    runtime_version: str | None = None
     effective_args: list[str] = field(default_factory=list)
-    pid: Optional[int] = None
-    pgid: Optional[int] = None
-    start_timestamp: Optional[str] = None
-    readiness_timestamp: Optional[str] = None
-    startup_duration: Optional[float] = None
-    shutdown_duration: Optional[float] = None
-    exit_code: Optional[int] = None
-    termination_signal: Optional[str] = None
+    pid: int | None = None
+    pgid: int | None = None
+    start_timestamp: str | None = None
+    readiness_timestamp: str | None = None
+    startup_duration: float | None = None
+    shutdown_duration: float | None = None
+    exit_code: int | None = None
+    termination_signal: str | None = None
     signal_escalation_history: list[SignalEscalation] = field(default_factory=list)
     final_state: RuntimeState = RuntimeState.CREATED
     process_exit_verified: bool = False
     process_group_cleanup_verified: bool = False
     port_release_verified: bool = False
     overall_status: str = "PENDING"
-    failure_reason: Optional[str] = None
+    failure_reason: str | None = None
     evidence_paths: dict[str, str] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -78,23 +78,23 @@ class LifecycleResult:
 class LlamaCppRuntime:
     """Lifecycle manager for llama.cpp server process."""
 
-    def __init__(self, config: BenchkitConfig, evidence_dir: Optional[Path] = None):
+    def __init__(self, config: BenchkitConfig, evidence_dir: Path | None = None):
         self.config = config
         self.evidence_dir = evidence_dir
         self.state = RuntimeState.CREATED
-        self.process: Optional[subprocess.Popen] = None
-        self.pgid: Optional[int] = None
-        self.stdout_log: Optional[Path] = None
-        self.stderr_log: Optional[Path] = None
+        self.process: subprocess.Popen | None = None
+        self.pgid: int | None = None
+        self.stdout_log: Path | None = None
+        self.stderr_log: Path | None = None
         self.lifecycle = LifecycleResult(
             model_name=config.model.name,
             runtime_binary=config.runtime.binary,
         )
-        self._start_time: Optional[float] = None
-        self._readiness_time: Optional[float] = None
-        self._shutdown_start_time: Optional[float] = None
-        self._stdout_file: Optional[Any] = None
-        self._stderr_file: Optional[Any] = None
+        self._start_time: float | None = None
+        self._readiness_time: float | None = None
+        self._shutdown_start_time: float | None = None
+        self._stdout_file: Any | None = None
+        self._stderr_file: Any | None = None
 
     def build_args(self) -> list[str]:
         """Build deterministic argument vector for llama-server."""
@@ -126,7 +126,7 @@ class LlamaCppRuntime:
         args.extend(["-ctk", params.cache_type_k])
         args.extend(["-ctv", params.cache_type_v])
 
-        if params.parallel > 1:
+        if params.parallel >= 1:
             args.extend(["-np", str(params.parallel)])
 
         if params.moe_cache_mib > 0:
@@ -430,7 +430,7 @@ class LlamaCppRuntime:
 
     def stop(self) -> None:
         """Stop the runtime process with signal escalation."""
-        if self.state in (RuntimeState.STOPPED, RuntimeState.FAILED):
+        if self.state in {RuntimeState.STOPPED, RuntimeState.FAILED}:
             return
 
         if self.state == RuntimeState.CREATED:
@@ -582,17 +582,17 @@ class LlamaCppRuntime:
     def generate_report(self) -> str:
         """Generate human-readable lifecycle report."""
         lines = [
-            f"# Runtime Lifecycle Report",
-            f"",
+            "# Runtime Lifecycle Report",
+            "",
             f"**Run ID:** {self.lifecycle.run_id}",
             f"**Model:** {self.lifecycle.model_name}",
             f"**Runtime Binary:** {self.lifecycle.runtime_binary}",
             f"**Runtime Version:** {self.lifecycle.runtime_version or 'unknown'}",
             f"**Status:** {self.lifecycle.overall_status}",
             f"**Final State:** {self.lifecycle.final_state.value}",
-            f"",
-            f"## Timing",
-            f"",
+            "",
+            "## Timing",
+            "",
         ]
 
         if self.lifecycle.start_timestamp:
@@ -605,20 +605,20 @@ class LlamaCppRuntime:
             lines.append(f"- **Shutdown Duration:** {self.lifecycle.shutdown_duration:.2f}s")
 
         lines.extend([
-            f"",
-            f"## Process",
-            f"",
+            "",
+            "## Process",
+            "",
             f"- **PID:** {self.lifecycle.pid or 'N/A'}",
             f"- **PGID:** {self.lifecycle.pgid or 'N/A'}",
             f"- **Exit Code:** {self.lifecycle.exit_code if self.lifecycle.exit_code is not None else 'N/A'}",
             f"- **Termination Signal:** {self.lifecycle.termination_signal or 'N/A'}",
-            f"",
-            f"## Verification",
-            f"",
+            "",
+            "## Verification",
+            "",
             f"- **Process Exit Verified:** {'✓' if self.lifecycle.process_exit_verified else '✗'}",
             f"- **Process Group Cleanup Verified:** {'✓' if self.lifecycle.process_group_cleanup_verified else '✗'}",
             f"- **Port Release Verified:** {'✓' if self.lifecycle.port_release_verified else '✗'}",
-            f"",
+            "",
         ])
 
         if self.lifecycle.signal_escalation_history:
@@ -631,15 +631,15 @@ class LlamaCppRuntime:
 
         if self.lifecycle.failure_reason:
             lines.extend([
-                f"## Failure",
-                f"",
+                "## Failure",
+                "",
                 f"{self.lifecycle.failure_reason}",
-                f"",
+                "",
             ])
 
         lines.extend([
-            f"## Evidence",
-            f"",
+            "## Evidence",
+            "",
         ])
 
         for key, path in self.lifecycle.evidence_paths.items():

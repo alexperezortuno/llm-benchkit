@@ -5,9 +5,7 @@ import json
 import os
 import platform
 import shutil
-import signal
 import subprocess
-import sys
 from pathlib import Path
 from typing import Annotated
 
@@ -16,7 +14,7 @@ from rich.console import Console
 from rich.table import Table
 
 from llm_benchkit import __version__
-from llm_benchkit.config import BenchkitConfig, load_config
+from llm_benchkit.config import load_config
 from llm_benchkit.runtime import LlamaCppRuntime
 
 try:

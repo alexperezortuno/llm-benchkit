@@ -2,14 +2,13 @@
 
 import asyncio
 import json
-import os
+import pathlib
 import signal
-import sys
 import time
-from http.server import HTTPServer, BaseHTTPRequestHandler
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from threading import Thread
-from typing import Any
-from urllib.parse import urlparse, parse_qs
+from typing import Any, Self
+from urllib.parse import urlparse
 
 
 class FakeLlamaServerHandler(BaseHTTPRequestHandler):
@@ -154,7 +153,7 @@ async def run_fake_server_async(
             return
 
         first_line = lines[0]
-        method, path, _ = first_line.split(" ") if " " in first_line else ("", "", "")
+        _method, path, _ = first_line.split(" ") if " " in first_line else ("", "", "")
 
         if path == "/health":
             if scenario == "never_ready":
@@ -225,7 +224,7 @@ class FakeLlamaServerProcess:
         if self.thread:
             self.thread.join(timeout=2)
 
-    def __enter__(self) -> "FakeLlamaServerProcess":
+    def __enter__(self) -> Self:
         self.start()
         return self
 
@@ -258,11 +257,11 @@ if __name__ == "__main__":
         server.shutdown()
 """
 
-    with tempfile.NamedTemporaryFile(mode="w", suffix=".py", delete=False) as f:
+    with tempfile.NamedTemporaryFile(encoding="utf-8", mode="w", suffix=".py", delete=False) as f:
         f.write(script)
         script_path = f.name
 
-    os.chmod(script_path, 0o755)
+    pathlib.Path(script_path).chmod(0o755)
     return script_path
 
 
@@ -270,17 +269,157 @@ def create_fake_binary_script(scenario: str = "immediate_ready") -> str:
     """Create a fake llama-server binary that accepts command line arguments."""
     import tempfile
 
+    help_text = """usage: llama-server [options]
+options:
+  -h, --help            show this help message and exit
+  -m, --model PATH      model path
+  --host HOST           host to bind to
+  -h, --host HOST       host to bind to (short)
+  --port PORT           port to bind to
+  -p, --port PORT       port to bind to (short)
+  -ngl, --gpu-layers N  number of GPU layers
+  -cmoe, --cpu-moe      enable CPU MoE offloading
+  -t, --threads N       number of threads
+  -c, --ctx-size N      context size
+  -b, --batch-size N    batch size
+  -ub, --ubatch-size N  micro-batch size
+  -fa, --flash-attn MODE flash attention mode
+  -ctk, --cache-type-k TYPE K cache type
+  -ctv, --cache-type-v TYPE V cache type
+  -np, --parallel N     number of parallel sequences
+  --moe-cache-mib N     MoE cache size in MiB
+  --moe-cache-cpu-share F MoE cache CPU share
+  --jinja               enable jinja template
+"""
+
+    # Self-contained fake server implementation
+    server_code = '''
+import sys
+import os
+import time
+import json
+from http.server import HTTPServer, BaseHTTPRequestHandler
+from threading import Thread
+from urllib.parse import urlparse
+
+# Global start time shared across all handler instances
+_server_start_time = time.monotonic()
+
+class FakeHandler(BaseHTTPRequestHandler):
+    def __init__(self, *args, scenario="immediate_ready", **kwargs):
+        self.scenario = scenario
+        self.ready_after = 2.0 if scenario == "delayed_ready" else 0.0
+        self.never_ready = scenario == "never_ready"
+        self.loading_responses = scenario == "loading_responses"
+        self.invalid_health = scenario == "invalid_health"
+        self.http_error = scenario == "http_error"
+        super().__init__(*args, **kwargs)
+
+    def do_GET(self):
+        parsed = urlparse(self.path)
+        path = parsed.path
+
+        if path == "/health":
+            self.handle_health()
+        elif path == "/props":
+            self.handle_props()
+        elif path == "/v1/models":
+            self.handle_models()
+        else:
+            self.send_response(404)
+            self.end_headers()
+
+    def handle_health(self):
+        global _server_start_time
+        elapsed = time.monotonic() - _server_start_time
+
+        if self.never_ready:
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(b'{"status": "loading"}')
+            return
+
+        if self.http_error:
+            self.send_response(500)
+            self.end_headers()
+            return
+
+        if self.loading_responses:
+            if elapsed < self.ready_after:
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(b'{"status": "loading"}')
+                return
+
+        if self.invalid_health:
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(b'{"status": "unknown"}')
+            return
+
+        if elapsed >= self.ready_after:
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(b'{"status": "ok"}')
+        else:
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(b'{"status": "loading"}')
+
+    def handle_props(self):
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        props = {"version": "fake-llama-server-1.0", "model": "fake-model"}
+        self.wfile.write(json.dumps(props).encode())
+
+    def handle_models(self):
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        models = {"object": "list", "data": [{"id": "fake-model", "object": "model"}]}
+        self.wfile.write(json.dumps(models).encode())
+
+    def log_message(self, format, *args):
+        pass
+
+def run_fake_server(host, port, scenario):
+    global _server_start_time
+    _server_start_time = time.monotonic()
+
+    def handler(*args, **kwargs):
+        return FakeHandler(*args, scenario=scenario, **kwargs)
+
+    server = HTTPServer((host, port), handler)
+    actual_port = server.server_address[1]
+
+    def serve():
+        server.serve_forever()
+
+    thread = Thread(target=serve, daemon=True)
+    thread.start()
+    return server, thread, actual_port
+'''
+
     script = f'''#!/usr/bin/env python3
 import sys
 import os
 import argparse
 
-sys.path.insert(0, os.path.dirname(__file__))
-
-from tests.fixtures.fake_llama_server import run_fake_server
-import signal
+# Self-contained server implementation
+{server_code}
 
 if __name__ == "__main__":
+    # Handle --help for flag verification
+    if "--help" in sys.argv or "-h" in sys.argv:
+        print(\"\"\"{help_text}\"\"\")
+        sys.exit(0)
+
     parser = argparse.ArgumentParser()
     parser.add_argument("-m", "--model", required=True)
     parser.add_argument("--host", default="127.0.0.1")
@@ -300,6 +439,12 @@ if __name__ == "__main__":
     parser.add_argument("--jinja", action="store_true")
     args, _ = parser.parse_known_args()
 
+    # Create a fake model file if it doesn't exist (for testing)
+    if not os.path.exists(args.model):
+        os.makedirs(os.path.dirname(args.model), exist_ok=True)
+        with open(args.model, 'w') as f:
+            f.write('fake model')
+
     server, thread, actual_port = run_fake_server(
         host=args.host,
         port=args.port,
@@ -312,11 +457,11 @@ if __name__ == "__main__":
         server.shutdown()
 '''
 
-    with tempfile.NamedTemporaryFile(mode="w", suffix=".py", delete=False) as f:
+    with tempfile.NamedTemporaryFile(encoding="utf-8", mode="w", suffix=".py", delete=False) as f:
         f.write(script)
         script_path = f.name
 
-    os.chmod(script_path, 0o755)
+    pathlib.Path(script_path).chmod(0o755)
     return script_path
 
 
