@@ -2,6 +2,7 @@
 
 import time
 from dataclasses import dataclass
+from datetime import UTC, datetime
 
 from llm_benchkit.benchmark.client import CompletionRequest, InferenceResult, LlamaCppClient
 from llm_benchkit.benchmark.models import (
@@ -48,17 +49,19 @@ class PerformanceSuite:
             requested_generation_tokens=self.context.config.max_tokens,
         )
 
-        request_start = time.monotonic()
-        sample.request_started_at = time.strftime(
-            "%Y-%m-%dT%H:%M:%S.%f", time.localtime(request_start)
-        )[:-3]
+        request_start_mono = time.monotonic()
+        request_start_wall = datetime.now(UTC)
+        sample.request_started_at = request_start_wall.isoformat(timespec="milliseconds")
 
         result = await self._execute_request(sample)
 
-        request_end = time.monotonic()
-        sample.request_completed_at = time.strftime(
-            "%Y-%m-%dT%H:%M:%S.%f", time.localtime(request_end)
-        )[:-3]
+        request_end_mono = time.monotonic()
+        request_end_wall = datetime.now(UTC)
+        sample.request_completed_at = request_end_wall.isoformat(timespec="milliseconds")
+
+        # Store monotonic times for duration calculations
+        sample._request_start_mono = request_start_mono
+        sample._request_end_mono = request_end_mono
 
         self._populate_sample(sample, result)
         return sample
@@ -73,17 +76,19 @@ class PerformanceSuite:
                 requested_generation_tokens=self.context.config.max_tokens,
             )
 
-            request_start = time.monotonic()
-            sample.request_started_at = time.strftime(
-                "%Y-%m-%dT%H:%M:%S.%f", time.localtime(request_start)
-            )[:-3]
+            request_start_mono = time.monotonic()
+            request_start_wall = datetime.now(UTC)
+            sample.request_started_at = request_start_wall.isoformat(timespec="milliseconds")
 
             result = await self._execute_request(sample)
 
-            request_end = time.monotonic()
-            sample.request_completed_at = time.strftime(
-                "%Y-%m-%dT%H:%M:%S.%f", time.localtime(request_end)
-            )[:-3]
+            request_end_mono = time.monotonic()
+            request_end_wall = datetime.now(UTC)
+            sample.request_completed_at = request_end_wall.isoformat(timespec="milliseconds")
+
+            # Store monotonic times for duration calculations
+            sample._request_start_mono = request_start_mono
+            sample._request_end_mono = request_end_mono
 
             self._populate_sample(sample, result)
             samples.append(sample)
@@ -100,17 +105,19 @@ class PerformanceSuite:
                 requested_generation_tokens=self.context.config.max_tokens,
             )
 
-            request_start = time.monotonic()
-            sample.request_started_at = time.strftime(
-                "%Y-%m-%dT%H:%M:%S.%f", time.localtime(request_start)
-            )[:-3]
+            request_start_mono = time.monotonic()
+            request_start_wall = datetime.now(UTC)
+            sample.request_started_at = request_start_wall.isoformat(timespec="milliseconds")
 
             result = await self._execute_request(sample)
 
-            request_end = time.monotonic()
-            sample.request_completed_at = time.strftime(
-                "%Y-%m-%dT%H:%M:%S.%f", time.localtime(request_end)
-            )[:-3]
+            request_end_mono = time.monotonic()
+            request_end_wall = datetime.now(UTC)
+            sample.request_completed_at = request_end_wall.isoformat(timespec="milliseconds")
+
+            # Store monotonic times for duration calculations
+            sample._request_start_mono = request_start_mono
+            sample._request_end_mono = request_end_mono
 
             self._populate_sample(sample, result)
             samples.append(sample)
@@ -154,6 +161,7 @@ class PerformanceSuite:
             sample.generation_ms = result.generation_ms
             sample.prefill_tps = result.prefill_tps
             sample.decode_tps = result.decode_tps
+            sample.native_decode_tps = result.native_decode_tps
             sample.ttft_ms = result.ttft_ms
             sample.end_to_end_ms = result.end_to_end_ms
             sample.stop_reason = result.stop_reason
@@ -177,6 +185,7 @@ class PerformanceSuite:
             else:
                 sample.status = SampleStatus.ERROR
 
-    def aggregate_statistics(self, measured_samples: list[BenchmarkSample]) -> BenchmarkStatistics:
+    @staticmethod
+    def aggregate_statistics(measured_samples: list[BenchmarkSample]) -> BenchmarkStatistics:
         """Aggregate measured sample statistics."""
         return aggregate_samples(measured_samples)
