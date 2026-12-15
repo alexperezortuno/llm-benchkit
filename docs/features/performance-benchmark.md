@@ -104,6 +104,15 @@ llm-benchkit benchmark run -c config.yaml --repetitions 5
 
 ## CLI Commands
 
+### Top-Level Shortcuts
+
+```bash
+llm-benchkit plan --config CONFIG.yaml [OPTIONS]
+llm-benchkit run --config CONFIG.yaml [OPTIONS]
+```
+
+Equivalent to `benchmark plan` and `benchmark run` but accessible at top level.
+
 ### benchmark plan
 
 Display execution plan without starting runtime.
@@ -175,16 +184,29 @@ results/benchmarks/{timestamp}-{run_id}/
 
 ### Per-Sample Metrics
 - **prefill_tps** - Prompt processing throughput (tokens/sec)
-- **decode_tps** - Token generation throughput (tokens/sec)
+- **decode_tps** - Token generation throughput (tokens/sec) — calculated client-side as `generated_tokens / decode_time`
+- **native_decode_tps** - Token generation throughput (tokens/sec) — native `predicted_per_second` from llama.cpp timings
 - **ttft_ms** - Time to first token (milliseconds)
 - **end_to_end_ms** - Total request latency (milliseconds)
 - **generated_tokens** - Actual tokens generated
 - **stop_reason** - length, eos, stop, etc.
+- **cache_hit_rate** - Prompt cache utilization (if available)
+
+### Native vs Calculated Decode Throughput
+
+Two decode throughput metrics are reported:
+
+| Metric | Source | Formula | Use Case |
+|--------|--------|---------|----------|
+| `decode_tps` | Client-calculated | `generated_tokens / decode_duration` | End-to-end measurement including network/client overhead |
+| `native_decode_tps` | llama.cpp `predicted_per_second` | Internal llama.cpp timing | Pure model inference speed, excludes client overhead |
+
+**Key difference**: `native_decode_tps` comes from llama.cpp's internal `predicted_per_second` field (based on `t_predicted_n` and `t_predicted_ms` in `llama_server_timings`), while `decode_tps` is calculated client-side using wall-clock time between first and last token. The native metric typically reports slightly higher values as it excludes HTTP framing, JSON parsing, and network latency.
 
 ### Aggregated Statistics (measured phase only)
-- **Mean/Median/Min/Max** for each metric
+- **Mean/Median/Min/Max** for each metric (including native decode)
 - **Standard deviation** and **CV%** (coefficient of variation)
-- **Effective decode throughput** - Total tokens / Total time
+- **Effective decode throughput** - Total tokens / Total time (across all measured runs)
 - **Sample counts** - Total, successful, failed, incomplete
 
 ## Error Handling
