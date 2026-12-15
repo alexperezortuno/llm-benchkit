@@ -162,6 +162,7 @@ class BenchkitConfig(BaseModel):
     model: ModelConfig
     parameters: ParametersConfig
     output: OutputConfig = Field(default_factory=OutputConfig)
+    benchmark: Any = Field(default=None, description="Benchmark configuration (optional)")
 
     model_config = {"extra": "forbid"}
 
