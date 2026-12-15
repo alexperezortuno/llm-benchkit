@@ -155,6 +155,61 @@ class OutputConfig(BaseModel):
     directory: str = Field(default="./results", description="Output directory for results")
 
 
+class MonitoringConfig(BaseModel):
+    """Hardware monitoring configuration."""
+
+    enabled: bool = Field(default=False, description="Enable hardware monitoring")
+    interval_ms: int = Field(default=1000, ge=100, le=60000, description="Sampling interval in milliseconds")
+    baseline_seconds: float = Field(default=3.0, ge=0, description="Baseline collection duration in seconds")
+    post_cleanup_seconds: float = Field(default=3.0, ge=0, description="Post-cleanup collection duration in seconds")
+    providers: dict[str, str] = Field(
+        default_factory=lambda: {"system": "true", "nvidia": "auto", "apple": "auto"},
+        description="Provider modes: system (true/false), nvidia/apple (auto/enabled/disabled)",
+    )
+    include_process_children: bool = Field(default=True, description="Include child processes in metrics")
+    failure_policy: str = Field(default="best_effort", description="Failure policy: best_effort or strict")
+
+    @field_validator("failure_policy")
+    @classmethod
+    def validate_failure_policy(cls, v: str) -> str:
+        valid = {"best_effort", "strict"}
+        if v not in valid:
+            raise PydanticCustomError(
+                "invalid_failure_policy",
+                f"failure_policy must be one of: {valid}",
+                {"valid": valid},
+            )
+        return v
+
+    @field_validator("providers")
+    @classmethod
+    def validate_providers(cls, v: dict[str, str]) -> dict[str, str]:
+        allowed_keys = {"system", "nvidia", "apple"}
+        for key in v:
+            if key not in allowed_keys:
+                raise PydanticCustomError(
+                    "invalid_provider",
+                    f"Unknown provider: {key}. Allowed: {allowed_keys}",
+                    {"allowed": allowed_keys},
+                )
+        # Validate system provider mode
+        if "system" in v and v["system"] not in {"true", "false"}:
+            raise PydanticCustomError(
+                "invalid_system_provider",
+                "system provider must be 'true' or 'false'",
+                {},
+            )
+        # Validate nvidia/apple provider modes
+        for key in ("nvidia", "apple"):
+            if key in v and v[key] not in {"auto", "enabled", "disabled"}:
+                raise PydanticCustomError(
+                    "invalid_provider_mode",
+                    f"{key} provider must be 'auto', 'enabled', or 'disabled'",
+                    {},
+                )
+        return v
+
+
 class BenchkitConfig(BaseModel):
     """Root configuration model."""
 
@@ -163,6 +218,7 @@ class BenchkitConfig(BaseModel):
     parameters: ParametersConfig
     output: OutputConfig = Field(default_factory=OutputConfig)
     benchmark: Any = Field(default=None, description="Benchmark configuration (optional)")
+    monitoring: MonitoringConfig = Field(default_factory=MonitoringConfig)
 
     model_config = {"extra": "forbid"}
 

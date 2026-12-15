@@ -293,9 +293,48 @@ class BenchmarkEvidenceManager:
                 ]
             )
 
+        # Monitoring section (BENCH-003)
+        if result.monitoring_summary:
+            mon = result.monitoring_summary
+            lines.extend(
+                [
+                    "## Hardware Monitoring",
+                    "",
+                    f"- **Status:** {mon.monitoring_status.value}",
+                    f"- **Sampling Interval:** {mon.config.interval_ms if mon.config else 'N/A'} ms" if mon.config else "- **Sampling Interval:** N/A",
+                    f"- **Total Samples:** {mon.total_samples}",
+                    f"- **Valid Samples:** {mon.valid_samples}",
+                    f"- **Missed Intervals:** {mon.missed_intervals}",
+                    f"- **Provider Errors:** {mon.provider_errors}",
+                ]
+            )
+            if mon.mean_collection_duration_ms is not None:
+                lines.append(f"- **Mean Collection Time:** {mon.mean_collection_duration_ms:.2f} ms")
+            if mon.peak_system_cpu_percent is not None:
+                lines.append(f"- **Peak System CPU:** {mon.peak_system_cpu_percent:.1f}%")
+            if mon.peak_runtime_rss_bytes is not None:
+                lines.append(f"- **Peak Runtime RSS:** {mon.peak_runtime_rss_bytes / (1024**3):.2f} GiB")
+            if mon.peak_gpu_utilization_percent is not None:
+                lines.append(f"- **Peak GPU Utilization:** {mon.peak_gpu_utilization_percent:.1f}%")
+            if mon.peak_gpu_memory_bytes is not None:
+                lines.append(f"- **Peak GPU Memory:** {mon.peak_gpu_memory_bytes / (1024**3):.2f} GiB")
+            if mon.peak_gpu_temperature_celsius is not None:
+                lines.append(f"- **Peak GPU Temperature:** {mon.peak_gpu_temperature_celsius:.1f}°C")
+            if mon.gpu_energy_joules is not None:
+                lines.append(f"- **GPU Energy:** {mon.gpu_energy_joules:.0f} J ({mon.gpu_energy_watt_hours:.3f} Wh)")
+            if mon.baseline_system_memory_bytes is not None and mon.post_cleanup_system_memory_bytes is not None:
+                diff_mb = (mon.post_cleanup_system_memory_bytes - mon.baseline_system_memory_bytes) / (1024**2)
+                lines.append(f"- **System Memory Delta (baseline→post):** {diff_mb:+.1f} MiB")
+            lines.append("")
+
         if evidence_paths:
             lines.extend(["## Evidence", ""])
             for key, path in evidence_paths.items():
+                lines.append(f"- **{key}:** `{path}`")
+
+        if result.monitoring_evidence_paths:
+            lines.extend(["## Monitoring Evidence", ""])
+            for key, path in result.monitoring_evidence_paths.items():
                 lines.append(f"- **{key}:** `{path}`")
 
         if result.error:
