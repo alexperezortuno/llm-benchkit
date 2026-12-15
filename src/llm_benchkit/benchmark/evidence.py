@@ -11,6 +11,7 @@ from llm_benchkit.benchmark.models import (
     BenchmarkConfigWithDefaults,
     BenchmarkResult,
     BenchmarkSample,
+    BenchmarkStatistics,
 )
 from llm_benchkit.runtime import LifecycleResult
 
@@ -221,7 +222,10 @@ class BenchmarkEvidenceManager:
         if not self.run_dir:
             raise EvidencePersistenceError(ValueError("Run directory not created"), Path())
 
-        report = self._generate_report(result)
+        # Use current evidence paths (includes benchmark and report keys)
+        current_paths = self._evidence_paths.copy()
+        current_paths["report"] = str(self.run_dir / "report.md")
+        report = self._generate_report_with_paths(result, current_paths)
         path = self.run_dir / "report.md"
         path.write_text(report, encoding="utf-8")
         self._evidence_paths["report"] = str(path)
@@ -237,8 +241,15 @@ class BenchmarkEvidenceManager:
         temp_path.write_text(json.dumps(data, indent=2, default=str), encoding="utf-8")
         temp_path.replace(path)
 
-    def _generate_report(self, result: BenchmarkResult) -> str:
+    @staticmethod
+    def _generate_report(result: BenchmarkResult) -> str:
         """Generate human-readable benchmark report."""
+        paths = result.evidence_paths or {}
+        return BenchmarkEvidenceManager._generate_report_with_paths(result, paths)
+
+    @staticmethod
+    def _generate_report_with_paths(result: BenchmarkResult, evidence_paths: dict[str, str]) -> str:
+        """Generate human-readable benchmark report with explicit evidence paths."""
         lines = [
             "# Benchmark Report",
             "",
@@ -254,6 +265,47 @@ class BenchmarkEvidenceManager:
             "",
         ]
 
+        BenchmarkEvidenceManager._add_timing_section(lines, result)
+        BenchmarkEvidenceManager._add_first_request_section(lines, result)
+        BenchmarkEvidenceManager._add_samples_section(
+            lines, "Warmup Samples", result.warmup_samples
+        )
+        BenchmarkEvidenceManager._add_samples_section(
+            lines, "Measured Repetitions", result.measured_samples
+        )
+
+        if result.statistics:
+            BenchmarkEvidenceManager._add_statistics_section(lines, result.statistics)
+
+        if result.cleanup_verification:
+            cv = result.cleanup_verification
+            pe = cv.get("process_exit_verified")
+            pg = cv.get("process_group_cleanup_verified")
+            pr = cv.get("port_release_verified")
+            lines.extend(
+                [
+                    "## Cleanup Verification",
+                    "",
+                    f"- **Process Exit Verified:** {'✓' if pe else '✗'}",
+                    f"- **Process Group Cleanup Verified:** {'✓' if pg else '✗'}",
+                    f"- **Port Release Verified:** {'✓' if pr else '✗'}",
+                    "",
+                ]
+            )
+
+        if evidence_paths:
+            lines.extend(["## Evidence", ""])
+            for key, path in evidence_paths.items():
+                lines.append(f"- **{key}:** `{path}`")
+
+        if result.error:
+            lines.extend(["", "## Error", "", result.error, ""])
+
+        return "\n".join(lines)
+
+    @staticmethod
+    def _add_timing_section(lines: list[str], result: "BenchmarkResult") -> None:
+        """Add timing section to report."""
         if result.started_at:
             lines.append(f"- **Started:** {result.started_at}")
         if result.completed_at:
@@ -265,8 +317,10 @@ class BenchmarkEvidenceManager:
         if result.shutdown_seconds is not None:
             lines.append(f"- **Runtime Shutdown:** {result.shutdown_seconds:.2f}s")
 
+    @staticmethod
+    def _add_first_request_section(lines: list[str], result: BenchmarkResult) -> None:
+        """Add first request section to report."""
         lines.extend(["", "## First Request", ""])
-
         if result.first_request:
             fr = result.first_request
             lines.extend(
@@ -288,146 +342,89 @@ class BenchmarkEvidenceManager:
                 ]
             )
 
-        lines.extend(["## Warmup Samples", ""])
-
-        if result.warmup_samples:
-            for i, ws in enumerate(result.warmup_samples):
+    @staticmethod
+    def _add_samples_section(lines: list[str], title: str, samples: list) -> None:
+        """Add samples section to report."""
+        lines.extend([f"## {title}", ""])
+        if samples:
+            for i, s in enumerate(samples):
+                label = "Warmup" if "Warmup" in title else "Repetition"
                 lines.append(
-                    f"- **Warmup {i + 1}:** {ws.status.value}"
-                    + (f" ({ws.error})" if ws.error else "")
+                    f"- **{label} {i + 1}:** {s.status.value}"
+                    + (f", decode={s.decode_tps:.2f} t/s" if s.decode_tps else "")
+                    + (f", TTFT={s.ttft_ms:.2f} ms" if s.ttft_ms else "")
+                    + (f" ({s.error})" if s.error else "")
                 )
         else:
             lines.append("- None")
         lines.append("")
 
-        lines.extend(["## Measured Repetitions", ""])
+    @staticmethod
+    def _add_statistics_section(lines: list[str], stats: "BenchmarkStatistics") -> None:
+        """Add statistics section to report."""
+        lines.extend(
+            [
+                "## Statistics",
+                "",
+                "### Decode Throughput (t/s)",
+                "",
+            ]
+        )
+        BenchmarkEvidenceManager._add_throughput_lines(lines, stats, "decode")
+        lines.extend(["", "### Prefill Throughput (t/s)", ""])
+        BenchmarkEvidenceManager._add_throughput_lines(lines, stats, "prefill")
+        lines.extend(["", "### Time to First Token (ms)", ""])
+        BenchmarkEvidenceManager._add_latency_lines(lines, stats, "ttft", "ms")
+        lines.extend(["", "### End-to-End Latency (s)", ""])
+        BenchmarkEvidenceManager._add_latency_lines(lines, stats, "end_to_end", "s")
+        lines.extend(
+            [
+                "",
+                "### Sample Counts",
+                "",
+                f"- **Expected:** {stats.sample_count}",
+                f"- **Successful:** {stats.successful_count}",
+                f"- **Failed:** {stats.failed_count}",
+                f"- **Incomplete:** {stats.incomplete_count}",
+                "",
+            ]
+        )
 
-        if result.measured_samples:
-            for i, ms in enumerate(result.measured_samples):
+    @staticmethod
+    def _add_throughput_lines(lines: list[str], stats: "BenchmarkStatistics", prefix: str) -> None:
+        """Add throughput stat lines."""
+        fields = ["mean", "median", "min", "max", "stdev", "cv"]
+        for f in fields:
+            val = getattr(stats, f"{f}_{prefix}_tps")
+            if f == "cv":
                 lines.append(
-                    f"- **Repetition {i + 1}:** {ms.status.value}"
-                    + (f", decode={ms.decode_tps:.2f} t/s" if ms.decode_tps else "")
-                    + (f", TTFT={ms.ttft_ms:.2f} ms" if ms.ttft_ms else "")
-                    + (f" ({ms.error})" if ms.error else "")
+                    f"- **{f.capitalize()}:** {val:.2f}%" if val else f"- **{f.capitalize()}:** N/A"
                 )
-        else:
-            lines.append("- None")
-        lines.append("")
+            else:
+                lines.append(
+                    f"- **{f.capitalize()}:** {val:.2f}" if val else f"- **{f.capitalize()}:** N/A"
+                )
+        # Effective decode throughput
+        if prefix == "decode":
+            eff = getattr(stats, "effective_decode_tps", None)
+            lines.append(f"- **Effective:** {eff:.2f}" if eff else "- **Effective:** N/A")
 
-        if result.statistics:
-            stats = result.statistics
-            lines.extend(
-                [
-                    "## Statistics",
-                    "",
-                    "### Decode Throughput (t/s)",
-                    "",
-                    f"- **Mean:** {stats.mean_decode_tps:.2f}"
-                    if stats.mean_decode_tps
-                    else "- **Mean:** N/A",
-                    f"- **Median:** {stats.median_decode_tps:.2f}"
-                    if stats.median_decode_tps
-                    else "- **Median:** N/A",
-                    f"- **Min:** {stats.min_decode_tps:.2f}"
-                    if stats.min_decode_tps
-                    else "- **Min:** N/A",
-                    f"- **Max:** {stats.max_decode_tps:.2f}"
-                    if stats.max_decode_tps
-                    else "- **Max:** N/A",
-                    f"- **StDev:** {stats.stdev_decode_tps:.2f}"
-                    if stats.stdev_decode_tps
-                    else "- **StDev:** N/A",
-                    f"- **CV:** {stats.cv_decode_tps:.2f}%"
-                    if stats.cv_decode_tps
-                    else "- **CV:** N/A",
-                    f"- **Effective:** {stats.effective_decode_tps:.2f}"
-                    if stats.effective_decode_tps
-                    else "- **Effective:** N/A",
-                    "",
-                    "### Prefill Throughput (t/s)",
-                    "",
-                    f"- **Mean:** {stats.mean_prefill_tps:.2f}"
-                    if stats.mean_prefill_tps
-                    else "- **Mean:** N/A",
-                    f"- **Median:** {stats.median_prefill_tps:.2f}"
-                    if stats.median_prefill_tps
-                    else "- **Median:** N/A",
-                    f"- **Min:** {stats.min_prefill_tps:.2f}"
-                    if stats.min_prefill_tps
-                    else "- **Min:** N/A",
-                    f"- **Max:** {stats.max_prefill_tps:.2f}"
-                    if stats.max_prefill_tps
-                    else "- **Max:** N/A",
-                    f"- **StDev:** {stats.stdev_prefill_tps:.2f}"
-                    if stats.stdev_prefill_tps
-                    else "- **StDev:** N/A",
-                    f"- **CV:** {stats.cv_prefill_tps:.2f}%"
-                    if stats.cv_prefill_tps
-                    else "- **CV:** N/A",
-                    "",
-                    "### Time to First Token (ms)",
-                    "",
-                    f"- **Mean:** {stats.mean_ttft_ms:.2f}"
-                    if stats.mean_ttft_ms
-                    else "- **Mean:** N/A",
-                    f"- **Median:** {stats.median_ttft_ms:.2f}"
-                    if stats.median_ttft_ms
-                    else "- **Median:** N/A",
-                    f"- **Min:** {stats.min_ttft_ms:.2f}"
-                    if stats.min_ttft_ms
-                    else "- **Min:** N/A",
-                    f"- **Max:** {stats.max_ttft_ms:.2f}"
-                    if stats.max_ttft_ms
-                    else "- **Max:** N/A",
-                    f"- **StDev:** {stats.stdev_ttft_ms:.2f}"
-                    if stats.stdev_ttft_ms
-                    else "- **StDev:** N/A",
-                    f"- **CV:** {stats.cv_ttft_ms:.2f}%" if stats.cv_ttft_ms else "- **CV:** N/A",
-                    "",
-                    "### End-to-End Latency (s)",
-                    "",
-                    f"- **Mean:** {stats.mean_end_to_end_s:.3f}"
-                    if stats.mean_end_to_end_s
-                    else "- **Mean:** N/A",
-                    f"- **Median:** {stats.median_end_to_end_s:.3f}"
-                    if stats.median_end_to_end_s
-                    else "- **Median:** N/A",
-                    f"- **Min:** {stats.min_end_to_end_s:.3f}"
-                    if stats.min_end_to_end_s
-                    else "- **Min:** N/A",
-                    f"- **Max:** {stats.max_end_to_end_s:.3f}"
-                    if stats.max_end_to_end_s
-                    else "- **Max:** N/A",
-                    "",
-                    "### Sample Counts",
-                    "",
-                    f"- **Expected:** {stats.sample_count}",
-                    f"- **Successful:** {stats.successful_count}",
-                    f"- **Failed:** {stats.failed_count}",
-                    f"- **Incomplete:** {stats.incomplete_count}",
-                    "",
-                ]
-            )
-
-        if result.cleanup_verification:
-            cv = result.cleanup_verification
-            lines.extend(
-                [
-                    "## Cleanup Verification",
-                    "",
-                    f"- **Process Exit Verified:** {'✓' if cv.get('process_exit_verified') else '✗'}",
-                    f"- **Process Group Cleanup Verified:** {'✓' if cv.get('process_group_cleanup_verified') else '✗'}",
-                    f"- **Port Release Verified:** {'✓' if cv.get('port_release_verified') else '✗'}",
-                    "",
-                ]
-            )
-
-        if result.evidence_paths:
-            lines.extend(["## Evidence", ""])
-            for key, path in result.evidence_paths.items():
-                lines.append(f"- **{key}:** `{path}`")
-
-        if result.error:
-            lines.extend(["", "## Error", "", result.error, ""])
-
-        return "\n".join(lines)
+    @staticmethod
+    def _add_latency_lines(
+        lines: list[str], stats: "BenchmarkStatistics", prefix: str, unit: str
+    ) -> None:
+        """Add latency stat lines."""
+        fields = ["mean", "median", "min", "max", "stdev", "cv"]
+        for f in fields:
+            val = getattr(stats, f"{f}_{prefix}_{unit}")
+            if f == "cv":
+                lines.append(
+                    f"- **{f.capitalize()}:** {val:.2f}%" if val else f"- **{f.capitalize()}:** N/A"
+                )
+            else:
+                fmt = ".3f" if unit == "s" else ".2f"
+                lines.append(
+                    f"- **{f.capitalize()}:** {val:{fmt}}"
+                    if val
+                    else f"- **{f.capitalize()}:** N/A"
+                )
