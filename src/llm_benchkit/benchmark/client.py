@@ -148,6 +148,7 @@ class InferenceResult:
     generation_ms: float | None = None
     prefill_tps: float | None = None
     decode_tps: float | None = None
+    native_decode_tps: float | None = None
     ttft_ms: float | None = None
     end_to_end_ms: float | None = None
     stop_reason: str | None = None
@@ -191,154 +192,204 @@ class LlamaCppClient:
         """Execute a streaming completion request."""
         url = f"{self.base_url}/completion"
         client = await self._get_client()
-
         request_start = time.monotonic()
-        first_content_time: float | None = None
-        generated_text = ""
-        raw_events: list[SSEEvent] = []
 
-        parser = SSEParser()
-        native_timings: NativeTimings | None = None
-        stop_reason: str | None = None
-        cache_info: dict[str, Any] | None = None
-        status_code: int | None = None
+        state = self._init_completion_state()
+        status_code, error = await self._stream_completion(
+            client, url, request, state, request_start
+        )
 
+        if error:
+            return error
+
+        return self._build_result(state, request_start, status_code)
+
+    @staticmethod
+    def _init_completion_state() -> dict[str, Any]:
+        """Initialize state for completion streaming."""
+        return {
+            "first_content_time": None,
+            "generated_text": "",
+            "raw_events": [],
+            "parser": SSEParser(),
+            "native_timings": None,
+            "stop_reason": None,
+            "cache_info": None,
+        }
+
+    async def _stream_completion(
+        self,
+        client: httpx.AsyncClient,
+        url: str,
+        request: CompletionRequest,
+        state: dict[str, Any],
+        request_start: float,
+    ) -> tuple[int | None, InferenceResult | None]:
+        """Stream completion and process events. Returns (status_code, error_result or None)."""
         try:
-            async with client.stream(
-                "POST",
-                url,
-                json=request.to_dict(),
-                headers={"Accept": "text/event-stream"},
-                timeout=httpx.Timeout(self.request_timeout),
-            ) as response:
-                status_code = response.status_code
-
-                if response.status_code != HTTP_OK:
-                    body = await response.aread()
-                    error_text = body.decode("utf-8", errors="replace")
-                    return InferenceResult(
-                        success=False,
-                        error=f"HTTP {status_code}: {error_text}",
-                        status_code=status_code,
-                    )
-
-                async for chunk in response.aiter_text():
-                    chunk_start = time.monotonic()
-
-                    events = parser.feed(chunk)
-                    for event in events:
-                        raw_events.append(event)
-                        result = self._process_event(
-                            event,
-                            generated_text,
-                            first_content_time,
-                            chunk_start,
-                            request_start,
-                        )
-                        if result:
-                            (
-                                generated_text,
-                                first_content_time,
-                                native_timings,
-                                stop_reason,
-                                cache_info,
-                            ) = result
-
-                # Flush any remaining events
-                for event in parser.flush():
-                    raw_events.append(event)
-                    result = self._process_event(
-                        event,
-                        generated_text,
-                        first_content_time,
-                        time.monotonic(),
-                        request_start,
-                    )
-                    if result:
-                        (
-                            generated_text,
-                            first_content_time,
-                            native_timings,
-                            stop_reason,
-                            cache_info,
-                        ) = result
-
+            return await self._execute_stream(client, url, request, state, request_start)
         except httpx.ConnectError as e:
-            return InferenceResult(
-                success=False,
-                error=f"Connection failed: {e}",
-                status_code=None,
-            )
+            return self._connection_error(e)
         except httpx.ReadTimeout as e:
-            return InferenceResult(
-                success=False,
-                error=f"Read timeout: {e}",
-                status_code=None,
-            )
+            return self._timeout_error("Read timeout", e)
         except httpx.TimeoutException as e:
-            return InferenceResult(
-                success=False,
-                error=f"Request timeout: {e}",
-                status_code=None,
-            )
+            return self._timeout_error("Request timeout", e)
         except Exception as e:
-            return InferenceResult(
-                success=False,
-                error=f"Unexpected error: {e}",
-                status_code=None,
-            )
+            return self._unexpected_error(e)
 
+    async def _execute_stream(
+        self,
+        client: httpx.AsyncClient,
+        url: str,
+        request: CompletionRequest,
+        state: dict[str, Any],
+        request_start: float,
+    ) -> tuple[int | None, InferenceResult | None]:
+        """Execute the streaming request."""
+        async with client.stream(
+            "POST",
+            url,
+            json=request.to_dict(),
+            headers={"Accept": "text/event-stream"},
+            timeout=httpx.Timeout(self.request_timeout),
+        ) as response:
+            status_code = response.status_code
+
+            if response.status_code != HTTP_OK:
+                body = await response.aread()
+                error_text = body.decode("utf-8", errors="replace")
+                return status_code, InferenceResult(
+                    success=False,
+                    error=f"HTTP {status_code}: {error_text}",
+                    status_code=status_code,
+                )
+
+            await self._process_stream(response, state, request_start)
+            return status_code, None
+
+    @staticmethod
+    def _connection_error(e: Exception) -> tuple[None, InferenceResult]:
+        """Handle connection error."""
+        return None, InferenceResult(
+            success=False, error=f"Connection failed: {e}", status_code=None
+        )
+
+    @staticmethod
+    def _timeout_error(prefix: str, e: Exception) -> tuple[None, InferenceResult]:
+        """Handle timeout error."""
+        return None, InferenceResult(success=False, error=f"{prefix}: {e}", status_code=None)
+
+    @staticmethod
+    def _unexpected_error(e: Exception) -> tuple[None, InferenceResult]:
+        """Handle unexpected error."""
+        return None, InferenceResult(
+            success=False, error=f"Unexpected error: {e}", status_code=None
+        )
+
+    async def _process_stream(
+        self,
+        response: httpx.Response,
+        state: dict[str, Any],
+        request_start: float,
+    ) -> None:
+        """Process streaming response chunks."""
+        async for chunk in response.aiter_text():
+            chunk_start = time.monotonic()
+            events = state["parser"].feed(chunk)
+            for event in events:
+                state["raw_events"].append(event)
+                self._update_state_from_event(state, event, chunk_start, request_start)
+
+        # Flush any remaining events
+        for event in state["parser"].flush():
+            state["raw_events"].append(event)
+            self._update_state_from_event(state, event, time.monotonic(), request_start)
+
+    def _update_state_from_event(
+        self,
+        state: dict[str, Any],
+        event: SSEEvent,
+        chunk_time: float,
+        request_start: float,
+    ) -> None:
+        """Update state from processed event."""
+        result = self._process_event(
+            event,
+            state["generated_text"],
+            state["first_content_time"],
+            chunk_time,
+            request_start,
+        )
+        if result:
+            (
+                state["generated_text"],
+                state["first_content_time"],
+                state["native_timings"],
+                state["stop_reason"],
+                state["cache_info"],
+            ) = result
+
+    @staticmethod
+    def _build_result(
+        state: dict[str, Any],
+        request_start: float,
+        status_code: int | None,
+    ) -> InferenceResult:
+        """Build InferenceResult from accumulated state."""
         request_end = time.monotonic()
         end_to_end_ms = (request_end - request_start) * 1000
 
         # Calculate client-side TTFT
         ttft_ms = None
-        if first_content_time is not None:
-            ttft_ms = (first_content_time - request_start) * 1000
+        if state["first_content_time"] is not None:
+            ttft_ms = (state["first_content_time"] - request_start) * 1000
 
         # Extract token counts and timing from native timings if available
-        prompt_tokens = native_timings.prompt_n if native_timings else None
-        generated_tokens = native_timings.predicted_n if native_timings else None
-        prompt_processing_ms = native_timings.prompt_ms if native_timings else None
-        generation_ms = native_timings.predicted_ms if native_timings else None
+        native = state["native_timings"]
+        prompt_tokens = native.prompt_n if native else None
+        generated_tokens = native.predicted_n if native else None
+        prompt_processing_ms = native.prompt_ms if native else None
+        generation_ms = native.predicted_ms if native else None
 
         # Calculate throughput from native timings
         prefill_tps = None
-        if (
-            native_timings
-            and native_timings.prompt_n is not None
-            and native_timings.prompt_ms is not None
-        ):
-            if native_timings.prompt_ms > 0:
-                prefill_tps = native_timings.prompt_n / (native_timings.prompt_ms / 1000)
-
         decode_tps = None
-        if (
-            native_timings
-            and native_timings.predicted_n is not None
-            and native_timings.predicted_ms is not None
-        ):
-            if native_timings.predicted_ms > 0:
-                decode_tps = native_timings.predicted_n / (native_timings.predicted_ms / 1000)
-
-        # Determine if generation completed
+        native_decode_tps = None
+        if native:
+            if (
+                native.prompt_n is not None
+                and native.prompt_ms is not None
+                and native.prompt_ms > 0
+            ):
+                prefill_tps = native.prompt_n / (native.prompt_ms / 1000)
+            if (
+                native.predicted_n is not None
+                and native.predicted_ms is not None
+                and native.predicted_ms > 0
+            ):
+                decode_tps = native.predicted_n / (native.predicted_ms / 1000)
+                if native.predicted_per_second is not None:
+                    native_decode_tps = native.predicted_per_second
+                elif native.predicted_n > 1:
+                    native_decode_tps = (native.predicted_n - 1) / (native.predicted_ms / 1000)
 
         return InferenceResult(
             success=True,
-            generated_text=generated_text,
+            generated_text=state["generated_text"],
             prompt_tokens=prompt_tokens,
             generated_tokens=generated_tokens,
             prompt_processing_ms=prompt_processing_ms,
             generation_ms=generation_ms,
             prefill_tps=prefill_tps,
             decode_tps=decode_tps,
+            native_decode_tps=native_decode_tps,
             ttft_ms=ttft_ms,
             end_to_end_ms=end_to_end_ms,
-            stop_reason=stop_reason,
-            cache_information=cache_info,
-            native_timings=native_timings,
+            stop_reason=state["stop_reason"],
+            cache_information=state["cache_info"],
+            native_timings=native,
             status_code=status_code,
-            raw_events=raw_events,
+            raw_events=state["raw_events"],
         )
 
     @staticmethod
@@ -364,48 +415,79 @@ class LlamaCppClient:
             # Malformed JSON - ignore but preserve raw
             return None
 
-        # Check for timing information in the response
+        # Check for timing information in the response (final event)
         if "timings" in data:
-            timings = data["timings"]
-            native = NativeTimings(
-                prompt_n=timings.get("prompt_n"),
-                prompt_ms=timings.get("prompt_ms"),
-                prompt_per_second=timings.get("prompt_per_second"),
-                predicted_n=timings.get("predicted_n"),
-                predicted_ms=timings.get("predicted_ms"),
-                predicted_per_second=timings.get("predicted_per_second"),
-            )
-            # Also check for cache info
-            cache_info = {}
-            if "cache_hit" in timings:
-                cache_info["cache_hit"] = timings["cache_hit"]
-            if "cache_miss" in timings:
-                cache_info["cache_miss"] = timings["cache_miss"]
-            if "stop_reason" in data:
-                stop_reason = data["stop_reason"]
-            else:
-                stop_reason = None
-            if "truncated" in data:
-                native.truncated = data["truncated"]
-            return (
-                current_text,
-                first_content_time,
-                native,
-                stop_reason,
-                cache_info if cache_info else None,
-            )
+            return LlamaCppClient._process_timings_event(data, current_text, first_content_time)
 
         # Handle content events
         content = data.get("content") or data.get("token") or ""
         if content:
-            new_text = current_text + content
-            new_first_content = first_content_time
-            if first_content_time is None and content.strip():
-                new_first_content = chunk_time
-            return new_text, new_first_content, None, None, None
+            return LlamaCppClient._process_content_event(
+                current_text, first_content_time, chunk_time, content
+            )
 
         # Other event types (metadata, etc.) - preserve but don't update content
         return None
+
+    @staticmethod
+    def _process_timings_event(
+        data: dict[str, Any],
+        current_text: str,
+        first_content_time: float | None,
+    ) -> tuple[str, float | None, NativeTimings | None, str | None, dict[str, Any] | None]:
+        """Process timings event and return updated state."""
+        timings = data["timings"]
+        native = NativeTimings(
+            prompt_n=timings.get("prompt_n"),
+            prompt_ms=timings.get("prompt_ms"),
+            prompt_per_second=timings.get("prompt_per_second"),
+            predicted_n=timings.get("predicted_n"),
+            predicted_ms=timings.get("predicted_ms"),
+            predicted_per_second=timings.get("predicted_per_second"),
+        )
+        # Also check for cache info
+        cache_info = {}
+        if "cache_hit" in timings:
+            cache_info["cache_hit"] = timings["cache_hit"]
+        if "cache_miss" in timings:
+            cache_info["cache_miss"] = timings["cache_miss"]
+        if "cache_n" in timings:
+            cache_info["tokens_cached"] = timings["cache_n"]
+
+        # Check for stop reason (llama.cpp uses stop_type in final event)
+        stop_reason = None
+        if "stop_reason" in data:
+            stop_reason = data["stop_reason"]
+        elif "stop_type" in data:
+            stop_reason = data["stop_type"]
+
+        # Check for tokens_cached at top level
+        if "tokens_cached" in data:
+            cache_info["tokens_cached"] = data["tokens_cached"]
+
+        if "truncated" in data:
+            native.truncated = data["truncated"]
+        return (
+            current_text,
+            first_content_time,
+            native,
+            stop_reason,
+            cache_info if cache_info else None,
+        )
+
+    @staticmethod
+    def _process_content_event(
+        current_text: str,
+        first_content_time: float | None,
+        chunk_time: float,
+        content: str,
+    ) -> tuple[str, float | None, NativeTimings | None, str | None, dict[str, Any] | None]:
+        """Process content event and return updated state."""
+        new_text = current_text + content
+        new_first_content = first_content_time
+        if first_content_time is None and content.strip():
+            new_first_content = chunk_time
+        return new_text, new_first_content, None, None, None
 
     async def tokenize(self, text: str) -> list[int] | None:
         """Tokenize text using llama-server /tokenize endpoint."""
