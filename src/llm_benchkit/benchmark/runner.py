@@ -20,6 +20,9 @@ from llm_benchkit.benchmark.models import (
 )
 from llm_benchkit.benchmark.performance import ExecutionContext, PerformanceSuite
 from llm_benchkit.config import BenchkitConfig
+from llm_benchkit.monitoring import HardwareMonitor
+from llm_benchkit.monitoring.evidence import generate_monitoring_report, persist_monitoring_evidence
+from llm_benchkit.monitoring.models import TelemetryPhase
 from llm_benchkit.runtime import LifecycleResult, LlamaCppRuntime
 
 
@@ -43,6 +46,7 @@ class BenchmarkRunner:
         self.evidence: BenchmarkEvidenceManager | None = None
         self.lifecycle: LifecycleResult | None = None
         self.result: BenchmarkResult | None = None
+        self.monitor: HardwareMonitor | None = None
 
         self._start_time: float | None = None
         self._benchmark_start_time: float | None = None
@@ -63,20 +67,45 @@ class BenchmarkRunner:
         self.evidence = BenchmarkEvidenceManager(self.evidence_dir, self.result.run_id)
         self.evidence.create_run_directory()
 
+        # Initialize monitoring if enabled
+        if self.config.monitoring and self.config.monitoring.enabled:
+            monitor_evidence_dir = self.evidence.run_dir / "monitoring"
+            self.monitor = HardwareMonitor(
+                config=self.config.monitoring,
+                evidence_dir=monitor_evidence_dir,
+                run_id=self.result.run_id,
+            )
+
         try:
             # Phase 1: Validate and prepare
             await self._prepare()
 
-            # Phase 2: Start runtime
+            # Phase 2: Start monitoring (before runtime)
+            if self.monitor:
+                await self.monitor.start()
+
+            # Phase 3: Start runtime
             await self._start_runtime()
 
-            # Phase 3: Validate context capacity
+            # Attach runtime to monitor
+            if self.monitor and self.runtime and self.runtime.lifecycle:
+                # Convert ISO timestamp to Unix timestamp for process identity verification
+                create_time = None
+                if self.runtime.lifecycle.start_timestamp:
+                    from datetime import datetime
+                    create_time = datetime.fromisoformat(self.runtime.lifecycle.start_timestamp).timestamp()
+                await self.monitor.attach_runtime(
+                    self.runtime.lifecycle.pid or 0,
+                    create_time
+                )
+
+            # Phase 4: Validate context capacity
             await self._validate_context()
 
-            # Phase 4: Execute benchmark
+            # Phase 5: Execute benchmark
             await self._execute_benchmark()
 
-            # Phase 5: Finalize
+            # Phase 6: Finalize
             await self._finalize_success()
 
         except asyncio.CancelledError:
@@ -227,20 +256,28 @@ class BenchmarkRunner:
         self.performance_suite = PerformanceSuite(self.performance_context)
 
         # First request
+        if self.monitor:
+            await self.monitor.set_phase(TelemetryPhase.FIRST_REQUEST)
         self.result.first_request = await self.performance_suite.execute_first_request()
         self._persist_sample(self.result.first_request)
 
         # Warmup
         warmup_count = self.benchmark_config.warmup_runs
         if warmup_count > 0:
+            if self.monitor:
+                await self.monitor.set_phase(TelemetryPhase.WARMUP)
             self.result.warmup_samples = await self.performance_suite.execute_warmup(warmup_count)
             for sample in self.result.warmup_samples:
                 self._persist_sample(sample)
 
         # Measured repetitions
         repetitions = self.benchmark_config.repetitions
+        if self.monitor:
+            await self.monitor.set_phase(TelemetryPhase.MEASURED)
         self.result.measured_samples = await self.performance_suite.execute_measured(repetitions)
-        for sample in self.result.measured_samples:
+        for i, sample in enumerate(self.result.measured_samples):
+            if self.monitor:
+                await self.monitor.set_phase(TelemetryPhase.MEASURED, repetition=i + 1, benchmark_sample_id=sample.sample_id)
             self._persist_sample(sample)
 
         # Aggregate statistics
@@ -269,6 +306,10 @@ class BenchmarkRunner:
 
     async def _finalize_success(self) -> None:
         """Finalize successful benchmark."""
+        # Shutdown phase for monitoring
+        if self.monitor:
+            await self.monitor.set_phase(TelemetryPhase.SHUTDOWN)
+
         # Shutdown runtime
         if self.runtime:
             self.runtime.stop()
@@ -293,6 +334,20 @@ class BenchmarkRunner:
             # Update runtime reference with actual cleanup verification AND complete evidence paths
             self.evidence.update_runtime_reference_cleanup(self.runtime.lifecycle)
 
+        # Post-cleanup phase for monitoring
+        if self.monitor:
+            await self.monitor.set_phase(TelemetryPhase.POST_CLEANUP)
+
+        # Stop monitoring and get summary
+        monitoring_summary = None
+        monitoring_evidence_paths = {}
+        if self.monitor:
+            monitoring_summary = await self.monitor.stop()
+            monitoring_evidence_paths = persist_monitoring_evidence(
+                self.evidence.run_dir / "monitoring",
+                monitoring_summary,
+            )
+
         # Close client
         if self.client:
             await self.client.close()
@@ -301,6 +356,10 @@ class BenchmarkRunner:
         self.result.completed_at = datetime.now().isoformat()
         self.result.duration_seconds = time.monotonic() - self._benchmark_start_time
         self.result.status = BenchmarkStatus.SUCCESS
+
+        # Store monitoring results
+        self.result.monitoring_summary = monitoring_summary
+        self.result.monitoring_evidence_paths = monitoring_evidence_paths
 
         # Update reproducibility metadata
         if self.result.reproducibility:
@@ -312,12 +371,30 @@ class BenchmarkRunner:
         self.evidence.persist_report(self.result)
         self.result.evidence_paths = self.evidence.get_evidence_paths()
 
+        # Persist monitoring report if monitoring was enabled
+        if self.monitor and monitoring_summary:
+            report_path = self.evidence.run_dir / "monitoring" / "report.md"
+            report_path.parent.mkdir(parents=True, exist_ok=True)
+            report_content = generate_monitoring_report(monitoring_summary, monitoring_evidence_paths)
+            report_path.write_text(report_content, encoding="utf-8")
+
     async def _handle_failure(self, error: Exception) -> None:
         """Handle benchmark failure."""
         self.result.status = BenchmarkStatus.MEASUREMENT_FAILED
         self.result.error = str(error)
         self.result.completed_at = datetime.now().isoformat()
         self.result.duration_seconds = time.monotonic() - self._benchmark_start_time
+
+        # Stop monitoring on failure
+        if self.monitor:
+            await self.monitor.set_phase(TelemetryPhase.SHUTDOWN)
+            monitoring_summary = await self.monitor.stop()
+            if monitoring_summary:
+                self.result.monitoring_summary = monitoring_summary
+                self.result.monitoring_evidence_paths = persist_monitoring_evidence(
+                    self.evidence.run_dir / "monitoring",
+                    monitoring_summary,
+                )
 
         await self._cleanup_runtime_and_client()
         await self._persist_final_evidence(fail_on_error=True)
@@ -328,6 +405,17 @@ class BenchmarkRunner:
         self.result.error = reason
         self.result.completed_at = datetime.now().isoformat()
         self.result.duration_seconds = time.monotonic() - self._benchmark_start_time
+
+        # Stop monitoring on interruption
+        if self.monitor:
+            await self.monitor.set_phase(TelemetryPhase.SHUTDOWN)
+            monitoring_summary = await self.monitor.stop()
+            if monitoring_summary:
+                self.result.monitoring_summary = monitoring_summary
+                self.result.monitoring_evidence_paths = persist_monitoring_evidence(
+                    self.evidence.run_dir / "monitoring",
+                    monitoring_summary,
+                )
 
         await self._cleanup_runtime_and_client()
         await self._persist_final_evidence(fail_on_error=False)
