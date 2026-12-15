@@ -224,6 +224,9 @@ class BenchmarkSample:
     prefill_tps: float | None = None
     decode_tps: float | None = None
 
+    # Native decode throughput from llama.cpp (uses predicted_n - 1 intervals)
+    native_decode_tps: float | None = None
+
     ttft_ms: float | None = None
     end_to_end_ms: float | None = None
 
@@ -240,6 +243,10 @@ class BenchmarkSample:
 
     # Raw SSE events for response persistence
     raw_events: list = field(default_factory=list)
+
+    # Monotonic timestamps for duration calculations (not serialized)
+    _request_start_mono: float | None = field(default=None, repr=False)
+    _request_end_mono: float | None = field(default=None, repr=False)
 
     def to_dict(self) -> dict[str, Any]:
         data = asdict(self)
@@ -261,7 +268,7 @@ class BenchmarkStatistics:
     failed_count: int = 0
     incomplete_count: int = 0
 
-    # Decode throughput (tokens/second)
+    # Decode throughput (tokens/second) - calculated (tokens / generation_ms)
     mean_decode_tps: float | None = None
     median_decode_tps: float | None = None
     min_decode_tps: float | None = None
@@ -269,6 +276,15 @@ class BenchmarkStatistics:
     stdev_decode_tps: float | None = None
     cv_decode_tps: float | None = None
     effective_decode_tps: float | None = None
+
+    # Native decode throughput (tokens/second) - from llama.cpp predicted_per_second
+    # Note: llama.cpp uses (predicted_n - 1) / predicted_ms for native decode throughput
+    mean_native_decode_tps: float | None = None
+    median_native_decode_tps: float | None = None
+    min_native_decode_tps: float | None = None
+    max_native_decode_tps: float | None = None
+    stdev_native_decode_tps: float | None = None
+    cv_native_decode_tps: float | None = None
 
     # Prefill throughput
     mean_prefill_tps: float | None = None
@@ -354,22 +370,29 @@ class BenchmarkResult:
         return data
 
 
+@dataclass
+class ReproducibilityInput:
+    """Input for collecting reproducibility metadata."""
+
+    config_path: Path
+    benchmark_config: BenchmarkConfigWithDefaults
+    runtime_config: Any
+    model_config: Any
+    runtime_binary: str
+    model_path: str
+
+
 def collect_reproducibility_metadata(
-    config_path: Path,
-    benchmark_config: BenchmarkConfigWithDefaults,
-    runtime_config: Any,
-    model_config: Any,
-    runtime_binary: str,
-    model_path: str,
+    inp: ReproducibilityInput,
 ) -> dict[str, Any]:
     """Collect reproducibility metadata for benchmark run."""
     import hashlib
 
     # Prompt SHA-256
-    prompt_sha256 = hashlib.sha256(benchmark_config.prompt.encode()).hexdigest()
+    prompt_sha256 = hashlib.sha256(inp.benchmark_config.prompt.encode()).hexdigest()
 
     # Model file info
-    model_file = Path(model_path)
+    model_file = Path(inp.model_path)
     model_stat = model_file.stat() if model_file.exists() else None
 
     shards = []
@@ -399,12 +422,12 @@ def collect_reproducibility_metadata(
         "benchmark_suite_version": "1.0",
         "run_id": "",  # Filled in later
         "runtime_version": "",  # Filled in later
-        "runtime_binary": runtime_binary,
+        "runtime_binary": inp.runtime_binary,
         "runtime_binary_sha256": None,  # Optional
         "effective_runtime_args": [],  # Filled in later
         "model": {
-            "name": model_config.name,
-            "path": model_path,
+            "name": inp.model_config.name,
+            "path": inp.model_path,
             "size_bytes": model_stat.st_size if model_stat else None,
             "mtime": datetime.fromtimestamp(model_stat.st_mtime).isoformat()
             if model_stat
@@ -418,16 +441,16 @@ def collect_reproducibility_metadata(
         },
         "architecture": platform.machine(),
         "python_version": platform.python_version(),
-        "benchmark_mode": benchmark_config.mode.value,
-        "effective_benchmark_config": benchmark_config.model_dump(mode="json"),
-        "prompt": benchmark_config.prompt,
+        "benchmark_mode": inp.benchmark_config.mode.value,
+        "effective_benchmark_config": inp.benchmark_config.model_dump(mode="json"),
+        "prompt": inp.benchmark_config.prompt,
         "prompt_sha256": prompt_sha256,
         "sampling_parameters": {
-            "temperature": benchmark_config.temperature,
-            "top_p": benchmark_config.top_p,
-            "top_k": benchmark_config.top_k,
-            "repeat_penalty": benchmark_config.repeat_penalty,
-            "seed": benchmark_config.seed,
+            "temperature": inp.benchmark_config.temperature,
+            "top_p": inp.benchmark_config.top_p,
+            "top_k": inp.benchmark_config.top_k,
+            "repeat_penalty": inp.benchmark_config.repeat_penalty,
+            "seed": inp.benchmark_config.seed,
         },
         "started_at": datetime.now().isoformat(),
         "completed_at": None,
