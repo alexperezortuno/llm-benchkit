@@ -8,7 +8,7 @@ This document outlines the planned task sequence for llm-benchkit development.
 |---------|-------|-------|-----------|
 | BENCH-000 | Project Initialization | Project setup, CLI, documentation | ✅ Complete |
 | BENCH-001 | Runtime Lifecycle | Process management, health checks | ✅ Complete |
-| BENCH-002 | Performance Benchmark | TTFT, throughput, resource metrics | Pending |
+| BENCH-002 | Performance Benchmark | TTFT, throughput, statistical aggregation | ✅ Complete |
 | BENCH-003 | Hardware Monitoring | psutil, NVML, powermetrics integration | Pending |
 | BENCH-004 | Configuration Matrix | YAML-based parameter sweeps | Pending |
 | BENCH-005 | Results and Reporting | SQLite storage, export formats | Pending |
@@ -70,23 +70,25 @@ MVP provides:
 
 **Acceptance Criteria**: All 25 criteria satisfied (TEST-01 through TEST-25)
 
-### BENCH-002 (Performance Benchmark)
+### BENCH-002 (Performance Benchmark) — ✅ Complete
 
-**Planned Work**:
-- Request submission via HTTP to llama-server
-- Streaming response handling for TTFT measurement
-- Batch request execution
-- Prompt processing time measurement
-- Effective throughput calculation
-- Warmup policy implementation
-- Statistical aggregation (median, percentiles)
+**Completed Work**:
+- Native llama.cpp `/completion` endpoint with SSE streaming
+- First-request, warmup, and measured repetition execution
+- Statistical aggregation (mean, median, stdev, CV%, effective throughput)
+- Benchmark evidence persistence with unique run directories
+- CLI `benchmark plan` and `benchmark run` commands + top-level shortcuts
+- Configuration with mode defaults (quick/standard/full) and precedence
+- Integration with BENCH-001 LlamaCppRuntime lifecycle
+- All 160 tests passing (83 existing + 59 new + 15 CLI + 3 BENCH-001 FIX)
+- Optional SHA-256 fingerprinting of runtime binary and model
+- Native vs calculated decode throughput metrics (`native_decode_tps`, `decode_tps`)
+- stop_reason and cache_information extraction from SSE
+- Physical validation: CUDA-enabled llama-server with Qwen4-35B-A3B model (run ID fb29aa64)
 
-**Acceptance Criteria**:
-- Cold and warm measurement phases
-- Accurate TTFT measurement
-- Throughput calculation (effective, not arithmetic mean)
-- Timeout handling
-- Configurable request parameters
+**Acceptance Criteria**: All 15 criteria satisfied (AC-01 through AC-15)
+
+**Physical Validation**: CUDA — COMPLETE (fb29aa64, e98b60ba)
 
 ### BENCH-003 (Hardware Monitoring)
 

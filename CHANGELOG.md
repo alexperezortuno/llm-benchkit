@@ -42,6 +42,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Automated test count increased from 76 to 83
 - Physical validation 592cacb9 confirmed SUCCESS with all 7 evidence artifacts
 
+### Added (BENCH-002: Performance Benchmark Engine)
+- Performance benchmark engine with native llama.cpp `/completion` SSE streaming
+- First-request, warmup, and measured repetition execution phases
+- Statistical aggregation: mean, median, min, max, stdev, CV%, effective throughput
+- Native decode throughput (`predicted_per_second`) and client-calculated decode throughput
+- Per-sample metrics: prefill_tps, decode_tps, native_decode_tps, ttft_ms, end_to_end_ms, stop_reason, cache_information
+- Benchmark evidence persistence with unique timestamped directories
+- CLI commands: `benchmark plan`, `benchmark run` + top-level `plan`, `run` shortcuts
+- Configuration with mode defaults (quick/standard/full) and CLI > YAML > mode > defaults precedence
+- Context capacity validation before execution
+- Integration with BENCH-001 LlamaCppRuntime lifecycle
+- Optional SHA-256 fingerprinting of runtime binary and model shards
+- Fake server with 7 completion scenarios for testing
+- 59 new unit tests (config, client, statistics) + 15 CLI integration tests
+- Feature documentation: docs/features/performance-benchmark.md
+- Task documentation: docs/tasks/BENCH-002.md
+- Physical validation: CUDA-enabled llama-server with Qwen4-35B-A3B (run fb29aa64, 27.68 t/s effective)
+
+### Fixed (BENCH-002: FIX-01 through FIX-11)
+- **FIX-01**: Timestamp strategy — wall-clock (UTC) for audit, monotonic for durations
+- **FIX-02**: Effective runtime args captured from `LlamaCppRuntime.build_args()` in runner
+- **FIX-03**: Fingerprinting integrated in runner when `fingerprint=True`
+- **FIX-04**: `native_decode_tps` field added to `BenchmarkSample`, `InferenceResult`, `BenchmarkStatistics`
+- **FIX-05**: Native vs calculated decode throughput documented in feature docs
+- **FIX-06**: Ruff complexity warnings resolved via refactoring (client.py, statistics.py, evidence.py, cli.py)
+- **FIX-07**: `configs/*.yaml` ignore rule verified in `.gitignore`
+- **FIX-08**: Top-level `plan`/`run` shortcut commands added to `cli.py`
+- **FIX-09**: `stop_reason` and `cache_information` extracted from SSE in `client.py`
+- **FIX-10**: Process exit verification confirmed in physical validation
+- **FIX-11**: Process group cleanup and port release confirmed in physical validation
+
 ## [0.1.0] - 2024-12-14
 
 ### Added
