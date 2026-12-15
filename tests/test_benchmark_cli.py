@@ -1,7 +1,6 @@
 """Integration tests for benchmark CLI commands using fake llama-server."""
 
 import json
-import os
 import tempfile
 from pathlib import Path
 
@@ -24,7 +23,7 @@ def fake_model_path():
         f.write(b"fake model content")
         path = f.name
     yield path
-    os.unlink(path)
+    Path(path).unlink()
 
 
 @pytest.fixture
@@ -80,7 +79,7 @@ def benchmark_config_yaml(fake_llama_server_binary, fake_model_path):
         yaml.dump(config, f)
         path = f.name
     yield path
-    os.unlink(path)
+    Path(path).unlink()
 
 
 class TestBenchmarkPlanCLI:
@@ -502,6 +501,136 @@ class TestBenchmarkRunCLI:
         nt = fr["native_timings"]
         expected_decode = nt["predicted_n"] / (nt["predicted_ms"] / 1000)
         assert abs(fr["decode_tps"] - expected_decode) < 0.01
+
+
+class TestBenchmarkEvidenceReferences:
+    """Regression tests for evidence reference completeness (FIX-10, FIX-11)."""
+
+    def test_runtime_reference_includes_all_seven_paths(self, benchmark_config_yaml):
+        """FIX-10: runtime-reference.json must reference all 7 mandatory runtime artifacts."""
+        import subprocess
+
+        result = subprocess.run(
+            [
+                "uv",
+                "run",
+                "llm-benchkit",
+                "benchmark",
+                "run",
+                "-c",
+                benchmark_config_yaml,
+                "--json",
+            ],
+            capture_output=True,
+            text=True,
+            cwd="/media/titan/Workspace/Projects/Python/llm-benchkit",
+            timeout=120,
+        )
+        assert result.returncode == 0, f"stderr: {result.stderr}"
+        benchmark_result = json.loads(result.stdout)
+
+        # Load runtime-reference.json
+        runtime_ref_path = Path(benchmark_result["evidence_paths"]["runtime_reference"])
+        runtime_ref = json.loads(runtime_ref_path.read_text())
+
+        # Check all 7 mandatory runtime evidence paths are referenced
+        mandatory_runtime_keys = {
+            "arguments",
+            "configuration",
+            "stdout_log",
+            "stderr_log",
+            "lifecycle",
+            "metadata",
+            "report",
+        }
+        runtime_evidence_paths = runtime_ref["runtime_evidence_paths"]
+        for key in mandatory_runtime_keys:
+            assert key in runtime_evidence_paths, f"Missing runtime evidence reference: {key}"
+            path = Path(runtime_evidence_paths[key])
+            assert path.exists(), f"Runtime evidence file not found: {path}"
+
+    def test_benchmark_report_includes_all_nine_references(self, benchmark_config_yaml):
+        """FIX-11: report.md must reference all 9 mandatory benchmark artifacts."""
+        import subprocess
+
+        result = subprocess.run(
+            [
+                "uv",
+                "run",
+                "llm-benchkit",
+                "benchmark",
+                "run",
+                "-c",
+                benchmark_config_yaml,
+                "--json",
+            ],
+            capture_output=True,
+            text=True,
+            cwd="/media/titan/Workspace/Projects/Python/llm-benchkit",
+            timeout=120,
+        )
+        assert result.returncode == 0, f"stderr: {result.stderr}"
+        benchmark_result = json.loads(result.stdout)
+
+        # Load report.md
+        report_path = Path(benchmark_result["evidence_paths"]["report"])
+        report_content = report_path.read_text()
+
+        # Check all 9 mandatory benchmark artifacts are referenced in report
+        mandatory_benchmark_keys = {
+            "plan",
+            "configuration",
+            "fingerprints",
+            "environment",
+            "runtime_reference",
+            "samples",
+            "statistics",
+            "benchmark",
+            "report",
+        }
+        for key in mandatory_benchmark_keys:
+            assert f"**{key}:**" in report_content, f"Missing benchmark evidence reference in report: {key}"
+
+    def test_benchmark_json_includes_all_nine_references(self, benchmark_config_yaml):
+        """FIX-11: benchmark.json must include all 9 mandatory evidence paths."""
+        import subprocess
+
+        result = subprocess.run(
+            [
+                "uv",
+                "run",
+                "llm-benchkit",
+                "benchmark",
+                "run",
+                "-c",
+                benchmark_config_yaml,
+                "--json",
+            ],
+            capture_output=True,
+            text=True,
+            cwd="/media/titan/Workspace/Projects/Python/llm-benchkit",
+            timeout=120,
+        )
+        assert result.returncode == 0, f"stderr: {result.stderr}"
+        benchmark_result = json.loads(result.stdout)
+
+        # Check all 9 mandatory benchmark artifacts in evidence_paths
+        mandatory_benchmark_keys = {
+            "plan",
+            "configuration",
+            "fingerprints",
+            "environment",
+            "runtime_reference",
+            "samples",
+            "statistics",
+            "benchmark",
+            "report",
+        }
+        evidence_paths = benchmark_result["evidence_paths"]
+        for key in mandatory_benchmark_keys:
+            assert key in evidence_paths, f"Missing evidence path in benchmark.json: {key}"
+            path = Path(evidence_paths[key])
+            assert path.exists(), f"Benchmark evidence file not found: {path}"
 
 
 class TestBenchmarkCLIErrors:
