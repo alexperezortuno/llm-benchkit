@@ -57,6 +57,10 @@ uv run llm-benchkit doctor --json
 | `runtime validate` | Validate configuration file and referenced paths |
 | `runtime args` | Display effective llama-server argument vector |
 | `runtime check` | Execute complete lifecycle: start, wait ready, collect metadata, stop, verify |
+| `plan` | Show benchmark execution plan (shortcut for `benchmark plan`) |
+| `run` | Execute benchmark run (shortcut for `benchmark run`) |
+| `benchmark plan` | Show benchmark execution plan without starting runtime |
+| `benchmark run` | Execute complete benchmark lifecycle with evidence persistence |
 | `--version` | Show version and exit |
 | `--help` | Show help message |
 
@@ -87,6 +91,26 @@ uv run llm-benchkit runtime args --config config.yaml
 
 # Run complete lifecycle check
 uv run llm-benchkit runtime check --config config.yaml --hold-seconds 5
+```
+
+## Benchmark Quick Start
+
+```bash
+# Use example configuration (see configs/performance.example.yaml)
+# Show execution plan without starting runtime
+uv run llm-benchkit plan -c configs/performance.example.yaml --mode quick
+
+# Run benchmark with quick mode (1 warmup + 2 measured, 256 tokens)
+uv run llm-benchkit run -c configs/performance.example.yaml --mode quick
+
+# Run full benchmark (1 warmup + 5 measured, 2048 tokens)
+uv run llm-benchkit run -c configs/performance.example.yaml --mode full
+
+# Override repetitions from CLI
+uv run llm-benchkit run -c configs/performance.example.yaml --repetitions 10
+
+# Enable fingerprinting (SHA256 of binary and model)
+uv run llm-benchkit run -c configs/performance.example.yaml --fingerprint
 ```
 
 ## Documentation
