@@ -23,6 +23,7 @@ from llm_benchkit.benchmark import (
     create_benchmark_plan,
 )
 from llm_benchkit.config import load_config
+from llm_benchkit.monitoring import MonitoringConfig, detect_capabilities
 from llm_benchkit.runtime import LlamaCppRuntime
 
 try:
@@ -42,6 +43,14 @@ app = typer.Typer(
 )
 
 console = Console(stderr=True)
+
+# Hardware sub-app
+hardware_app = typer.Typer(
+    name="hardware",
+    help="Hardware capability inspection and monitoring",
+    no_args_is_help=True,
+)
+app.add_typer(hardware_app, name="hardware")
 
 
 def version_callback(value: bool) -> None:
@@ -263,6 +272,109 @@ def doctor(
     console.print(table)
 
 
+@hardware_app.command("inspect")
+def hardware_inspect(
+    json_output: Annotated[
+        bool,
+        typer.Option(
+            "--json",
+            help="Output machine-readable JSON",
+        ),
+    ] = False,
+) -> None:
+    """Inspect hardware capabilities for monitoring without starting any runtime."""
+    caps = detect_capabilities()
+
+    if json_output:
+        typer.echo(json.dumps(caps.to_dict(), indent=2))
+        return
+
+    # Human-readable output
+    console.rule("[bold]Hardware Capabilities[/bold]")
+
+    # OS
+    console.rule("[bold]Operating System[/bold]")
+    table = Table(show_header=False, box=None, padding=(0, 2))
+    table.add_column("Key", style="cyan")
+    table.add_column("Value")
+    for key, value in caps.os.items():
+        table.add_row(key.capitalize(), str(value))
+    console.print(table)
+
+    # CPU
+    console.rule("[bold]CPU[/bold]")
+    table = Table(show_header=False, box=None, padding=(0, 2))
+    table.add_column("Key", style="cyan")
+    table.add_column("Value")
+    for key, value in caps.cpu.items():
+        table.add_row(key.replace("_", " ").capitalize(), str(value))
+    console.print(table)
+
+    # Memory
+    console.rule("[bold]Memory[/bold]")
+    table = Table(show_header=False, box=None, padding=(0, 2))
+    table.add_column("Key", style="cyan")
+    table.add_column("Value")
+    if caps.memory.get("total_bytes"):
+        table.add_row("Total", f"{caps.memory['total_bytes'] / (1024**3):.2f} GiB")
+    if caps.memory.get("available_bytes"):
+        table.add_row("Available", f"{caps.memory['available_bytes'] / (1024**3):.2f} GiB")
+    console.print(table)
+
+    # Swap
+    console.rule("[bold]Swap[/bold]")
+    table = Table(show_header=False, box=None, padding=(0, 2))
+    table.add_column("Key", style="cyan")
+    table.add_column("Value")
+    if caps.swap.get("total_bytes"):
+        table.add_row("Total", f"{caps.swap['total_bytes'] / (1024**3):.2f} GiB")
+    if caps.swap.get("used_bytes"):
+        table.add_row("Used", f"{caps.swap['used_bytes'] / (1024**3):.2f} GiB")
+    console.print(table)
+
+    # GPUs
+    console.rule("[bold]GPU Devices[/bold]")
+    if caps.gpus:
+        table = Table(show_header=True, box=None, padding=(0, 2))
+        table.add_column("Device ID", style="cyan")
+        table.add_column("Name")
+        table.add_column("Provider")
+        table.add_column("Backend")
+        for gpu in caps.gpus:
+            table.add_row(
+                gpu.get("device_id", "-"),
+                gpu.get("name", "-"),
+                gpu.get("provider", "-"),
+                gpu.get("backend", "-"),
+            )
+        console.print(table)
+    else:
+        console.print("No GPU devices detected")
+
+    # Providers
+    console.rule("[bold]Monitoring Providers[/bold]")
+    table = Table(show_header=True, box=None, padding=(0, 2))
+    table.add_column("Provider", style="cyan")
+    table.add_column("State")
+    table.add_column("Backend")
+    table.add_column("Reason")
+    table.add_column("Metrics")
+    for name, prov in caps.providers.items():
+        metrics = prov.get("metrics", {})
+        available_metrics = [k for k, v in metrics.items() if v == "available"]
+        table.add_row(
+            name.capitalize(),
+            prov.get("state", "unknown"),
+            prov.get("backend", "-"),
+            prov.get("reason", "-"),
+            f"{len(available_metrics)} available",
+        )
+    console.print(table)
+
+    console.rule("[bold]Selected Backend[/bold]")
+    console.print(caps.selected_backend or "none")
+
+
 @app.command("plan")
 def plan(  # ruff: ignore[too-many-parameters, too-many-positional-parameters]
     config: Annotated[
@@ -320,6 +432,29 @@ def plan(  # ruff: ignore[too-many-parameters, too-many-positional-parameters]
             help="Enable cryptographic fingerprinting of runtime binary and model",
         ),
     ] = False,
+    monitor: Annotated[
+        bool | None,
+        typer.Option(
+            "--monitor/--no-monitor",
+            help="Enable/disable hardware monitoring (overrides config)",
+        ),
+    ] = None,
+    monitor_interval_ms: Annotated[
+        int | None,
+        typer.Option(
+            "--monitor-interval-ms",
+            help="Monitoring sampling interval in milliseconds (overrides config)",
+            min=100,
+            max=60000,
+        ),
+    ] = None,
+    monitor_strict: Annotated[
+        bool | None,
+        typer.Option(
+            "--monitor-strict",
+            help="Use strict failure policy for monitoring (overrides config)",
+        ),
+    ] = None,
     json_output: Annotated[
         bool,
         typer.Option(
@@ -337,6 +472,9 @@ def plan(  # ruff: ignore[too-many-parameters, too-many-positional-parameters]
         warmup=warmup,
         max_tokens=max_tokens,
         fingerprint=fingerprint,
+        monitor=monitor,
+        monitor_interval_ms=monitor_interval_ms,
+        monitor_strict=monitor_strict,
         json_output=json_output,
     )
 
@@ -398,6 +536,29 @@ def run(  # ruff: ignore[too-many-parameters, too-many-positional-parameters]
             help="Enable cryptographic fingerprinting of runtime binary and model",
         ),
     ] = False,
+    monitor: Annotated[
+        bool | None,
+        typer.Option(
+            "--monitor/--no-monitor",
+            help="Enable/disable hardware monitoring (overrides config)",
+        ),
+    ] = None,
+    monitor_interval_ms: Annotated[
+        int | None,
+        typer.Option(
+            "--monitor-interval-ms",
+            help="Monitoring sampling interval in milliseconds (overrides config)",
+            min=100,
+            max=60000,
+        ),
+    ] = None,
+    monitor_strict: Annotated[
+        bool | None,
+        typer.Option(
+            "--monitor-strict",
+            help="Use strict failure policy for monitoring (overrides config)",
+        ),
+    ] = None,
     json_output: Annotated[
         bool,
         typer.Option(
@@ -415,6 +576,9 @@ def run(  # ruff: ignore[too-many-parameters, too-many-positional-parameters]
         warmup=warmup,
         max_tokens=max_tokens,
         fingerprint=fingerprint,
+        monitor=monitor,
+        monitor_interval_ms=monitor_interval_ms,
+        monitor_strict=monitor_strict,
         json_output=json_output,
     )
 
@@ -659,6 +823,22 @@ def _build_cli_overrides(
     return overrides
 
 
+def _build_monitoring_cli_overrides(
+    monitor: bool | None,
+    monitor_interval_ms: int | None,
+    monitor_strict: bool | None,
+) -> dict:
+    """Build monitoring CLI overrides dict."""
+    overrides = {}
+    if monitor is not None:
+        overrides["enabled"] = monitor
+    if monitor_interval_ms is not None:
+        overrides["interval_ms"] = monitor_interval_ms
+    if monitor_strict is not None:
+        overrides["failure_policy"] = "strict" if monitor_strict else "best_effort"
+    return overrides
+
+
 @benchmark_app.command("plan")
 def benchmark_plan(  # ruff: ignore[too-many-parameters, too-many-positional-parameters]
     config: Annotated[
@@ -716,6 +896,29 @@ def benchmark_plan(  # ruff: ignore[too-many-parameters, too-many-positional-par
             help="Enable cryptographic fingerprinting of runtime binary and model",
         ),
     ] = False,
+    monitor: Annotated[
+        bool | None,
+        typer.Option(
+            "--monitor/--no-monitor",
+            help="Enable/disable hardware monitoring (overrides config)",
+        ),
+    ] = None,
+    monitor_interval_ms: Annotated[
+        int | None,
+        typer.Option(
+            "--monitor-interval-ms",
+            help="Monitoring sampling interval in milliseconds (overrides config)",
+            min=100,
+            max=60000,
+        ),
+    ] = None,
+    monitor_strict: Annotated[
+        bool | None,
+        typer.Option(
+            "--monitor-strict",
+            help="Use strict failure policy for monitoring (overrides config)",
+        ),
+    ] = None,
     json_output: Annotated[
         bool,
         typer.Option(
@@ -727,7 +930,8 @@ def benchmark_plan(  # ruff: ignore[too-many-parameters, too-many-positional-par
     """Display benchmark execution plan without starting runtime."""
     try:
         _execute_benchmark_plan(
-            config, suite, mode, repetitions, warmup, max_tokens, fingerprint, json_output
+            config, suite, mode, repetitions, warmup, max_tokens, fingerprint,
+            monitor, monitor_interval_ms, monitor_strict, json_output
         )
     except Exception as e:
         if json_output:
@@ -747,6 +951,9 @@ def _execute_benchmark_plan(  # ruff: ignore[too-many-parameters, too-many-posit
     warmup: int | None,
     max_tokens: int | None,
     fingerprint: bool,
+    monitor: bool | None,
+    monitor_interval_ms: int | None,
+    monitor_strict: bool | None,
     json_output: bool,
 ) -> None:
     """Execute benchmark plan generation logic."""
@@ -760,10 +967,19 @@ def _execute_benchmark_plan(  # ruff: ignore[too-many-parameters, too-many-posit
     cli_overrides = _build_cli_overrides(mode, repetitions, warmup, max_tokens)
     effective_config = apply_mode_defaults(bench_config, cli_overrides)
 
+    # Apply monitoring CLI overrides
+    monitoring_cli_overrides = _build_monitoring_cli_overrides(monitor, monitor_interval_ms, monitor_strict)
+    if monitoring_cli_overrides:
+        # Merge with existing monitoring config
+        existing_monitoring = base_config.monitoring.model_dump() if base_config.monitoring else {}
+        merged = {**existing_monitoring, **monitoring_cli_overrides}
+        base_config.monitoring = MonitoringConfig(**merged)
+
     # Create execution plan
     plan = create_benchmark_plan(base_config, effective_config)
     plan["fingerprinting_enabled"] = fingerprint
     plan["output_directory"] = str(Path(base_config.output.directory) / "benchmarks")
+    plan["monitoring"] = base_config.monitoring.model_dump(mode="json")
 
     if json_output:
         typer.echo(json.dumps(plan, indent=2))
@@ -782,6 +998,15 @@ def _execute_benchmark_plan(  # ruff: ignore[too-many-parameters, too-many-posit
     console.print(f"Output location: {plan['output_directory']}")
     console.print(f"Fingerprinting enabled: {plan['fingerprinting_enabled']}")
     console.print(f"Context validation: {plan['context_validation']}")
+    if plan.get("monitoring"):
+        mon = plan["monitoring"]
+        console.print(f"Monitoring enabled: {mon.get('enabled', False)}")
+        if mon.get("enabled"):
+            console.print(f"  Interval: {mon.get('interval_ms', 1000)} ms")
+            console.print(f"  Baseline: {mon.get('baseline_seconds', 3)}s")
+            console.print(f"  Post-cleanup: {mon.get('post_cleanup_seconds', 3)}s")
+            console.print(f"  Providers: {mon.get('providers', {})}")
+            console.print(f"  Failure policy: {mon.get('failure_policy', 'best_effort')}")
 
 
 def _print_benchmark_result(result, json_output: bool = False) -> bool:
@@ -949,6 +1174,29 @@ def benchmark_run(  # ruff: ignore[too-many-parameters, too-many-positional-para
             help="Enable cryptographic fingerprinting of runtime binary and model",
         ),
     ] = False,
+    monitor: Annotated[
+        bool | None,
+        typer.Option(
+            "--monitor/--no-monitor",
+            help="Enable/disable hardware monitoring (overrides config)",
+        ),
+    ] = None,
+    monitor_interval_ms: Annotated[
+        int | None,
+        typer.Option(
+            "--monitor-interval-ms",
+            help="Monitoring sampling interval in milliseconds (overrides config)",
+            min=100,
+            max=60000,
+        ),
+    ] = None,
+    monitor_strict: Annotated[
+        bool | None,
+        typer.Option(
+            "--monitor-strict",
+            help="Use strict failure policy for monitoring (overrides config)",
+        ),
+    ] = None,
     json_output: Annotated[
         bool,
         typer.Option(
@@ -960,7 +1208,8 @@ def benchmark_run(  # ruff: ignore[too-many-parameters, too-many-positional-para
     """Execute complete benchmark lifecycle."""
     try:
         _execute_benchmark_run(
-            config, suite, mode, repetitions, warmup, max_tokens, fingerprint, json_output
+            config, suite, mode, repetitions, warmup, max_tokens, fingerprint,
+            monitor, monitor_interval_ms, monitor_strict, json_output
         )
     except asyncio.CancelledError:
         if json_output:
@@ -999,6 +1248,9 @@ def _execute_benchmark_run(  # ruff: ignore[too-many-parameters, too-many-positi
     warmup: int | None,
     max_tokens: int | None,
     fingerprint: bool,
+    monitor: bool | None,
+    monitor_interval_ms: int | None,
+    monitor_strict: bool | None,
     json_output: bool,
 ) -> None:
     """Execute benchmark run logic."""
@@ -1012,6 +1264,13 @@ def _execute_benchmark_run(  # ruff: ignore[too-many-parameters, too-many-positi
     cli_overrides = _build_cli_overrides(mode, repetitions, warmup, max_tokens)
     effective_config = apply_mode_defaults(bench_config, cli_overrides)
 
+    # Apply monitoring CLI overrides
+    monitoring_cli_overrides = _build_monitoring_cli_overrides(monitor, monitor_interval_ms, monitor_strict)
+    if monitoring_cli_overrides:
+        existing_monitoring = base_config.monitoring.model_dump() if base_config.monitoring else {}
+        merged = {**existing_monitoring, **monitoring_cli_overrides}
+        base_config.monitoring = MonitoringConfig(**merged)
+
     # Run benchmark
     runner = BenchmarkRunner(
         config=base_config,
@@ -1021,7 +1280,13 @@ def _execute_benchmark_run(  # ruff: ignore[too-many-parameters, too-many-positi
     result = asyncio.run(runner.run())
 
     if json_output:
-        typer.echo(json.dumps(result.to_dict(), indent=2))
+        # Include monitoring summary in JSON output
+        output = result.to_dict()
+        if result.monitoring_summary:
+            output["monitoring_summary"] = result.monitoring_summary.to_dict()
+        if result.monitoring_evidence_paths:
+            output["monitoring_evidence_paths"] = result.monitoring_evidence_paths
+        typer.echo(json.dumps(output, indent=2))
         if result.status.value != "SUCCESS":
             raise typer.Exit(1)
         return
