@@ -356,6 +356,10 @@ class BenchmarkResult:
     # Reproducibility metadata
     reproducibility: dict[str, Any] | None = None
 
+    # Monitoring (BENCH-003)
+    monitoring_summary: Any | None = None
+    monitoring_evidence_paths: dict[str, str] = field(default_factory=dict)
+
     def to_dict(self) -> dict[str, Any]:
         data = asdict(self)
         data["suite"] = self.suite.value
@@ -367,6 +371,10 @@ class BenchmarkResult:
         data["measured_samples"] = [s.to_dict() for s in self.measured_samples]
         if self.statistics:
             data["statistics"] = self.statistics.to_dict()
+        if self.monitoring_summary:
+            data["monitoring_summary"] = self.monitoring_summary.to_dict()
+        if self.monitoring_evidence_paths:
+            data["monitoring_evidence_paths"] = self.monitoring_evidence_paths
         return data
 
 
