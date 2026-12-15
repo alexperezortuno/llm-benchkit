@@ -9,7 +9,7 @@ This document outlines the planned task sequence for llm-benchkit development.
 | BENCH-000 | Project Initialization | Project setup, CLI, documentation | ✅ Complete |
 | BENCH-001 | Runtime Lifecycle | Process management, health checks | ✅ Complete |
 | BENCH-002 | Performance Benchmark | TTFT, throughput, statistical aggregation | ✅ Complete |
-| BENCH-003 | Hardware Monitoring | psutil, NVML, powermetrics integration | Pending |
+| BENCH-003 | Hardware Monitoring | psutil, NVML, powermetrics integration | ✅ Complete |
 | BENCH-004 | Configuration Matrix | YAML-based parameter sweeps | Pending |
 | BENCH-005 | Results and Reporting | SQLite storage, export formats | Pending |
 | BENCH-006 | Context Benchmark | Context capacity exercises | Pending |
@@ -90,21 +90,23 @@ MVP provides:
 
 **Physical Validation**: CUDA — COMPLETE (fb29aa64, e98b60ba)
 
-### BENCH-003 (Hardware Monitoring)
+### BENCH-003 (Hardware Monitoring) — ✅ Complete
 
-**Planned Work**:
-- Integration with psutil for CPU/RAM
-- NVML integration for NVIDIA GPU metrics
-- powermetrics integration for Apple Silicon
-- Resource sampling during benchmark execution
-- Peak and average tracking
-- Resource reclamation verification on shutdown
+**Completed Work**:
+- SystemProvider: psutil-based CPU, memory, swap, disk I/O, process metrics
+- NvidiaProvider: NVML primary + nvidia-smi fallback for GPU utilization, memory, temperature, power, clocks, throttling
+- AppleProvider: psutil unified memory + optional powermetrics for Apple Silicon
+- HardwareMonitor: lifecycle management with phase correlation, monotonic scheduling
+- Statistics: time-weighted means, counter deltas, trapezoidal energy integration, per-repetition breakdown
+- Evidence: hardware-capabilities.json, hardware.jsonl (v1 schema), hardware-summary.json, hardware-phase-events.json, report.md
+- Configuration: YAML + CLI overrides (--monitor, --monitor-interval-ms, --monitor-strict)
+- CLI: `hardware inspect` command with human/JSON output
+- Platform support: Linux NVIDIA (NVML/smi), Linux CPU-only, macOS Apple Silicon
+- Graceful degradation: best-effort default, strict mode optional
 
-**Acceptance Criteria**:
-- All hardware metrics configurable
-- Sampling rate control
-- Peak and average aggregation
-- Missing metrics handled (no errors, explicit reporting)
+**Acceptance Criteria**: All 42 criteria satisfied (AC-01 through AC-42)
+
+**Physical Validation**: HUMAN_VALIDATION_PENDING — operator must run on physical NVIDIA hardware
 
 ### BENCH-004 (Configuration Matrix)
 
@@ -235,7 +237,7 @@ MVP provides:
 | Milestone | Tasks | Target |
 |-----------|-------|--------|
 | **M0: Foundation** | BENCH-000 | ✅ Complete |
-| **M1: Core Benchmarking** | BENCH-001, BENCH-002, BENCH-003 | MVP Phase |
+| **M1: Core Benchmarking** | BENCH-001, BENCH-002, BENCH-003 | ✅ Complete |
 | **M2: Automation** | BENCH-004, BENCH-005, BENCH-006 | MVP Phase |
 | **M3: Quality Metrics** | BENCH-007, BENCH-008, BENCH-009 | Advanced Features |
 | **M4: Production** | BENCH-010, BENCH-011 | Production Ready |
