@@ -263,6 +263,162 @@ def doctor(
     console.print(table)
 
 
+@app.command("plan")
+def plan(  # ruff: ignore[too-many-parameters, too-many-positional-parameters]
+    config: Annotated[
+        Path,
+        typer.Option(
+            "--config",
+            "-c",
+            help="Path to configuration YAML file",
+            exists=True,
+            readable=True,
+        ),
+    ],
+    suite: Annotated[
+        BenchmarkSuite,
+        typer.Option(
+            "--suite",
+            help="Benchmark suite to run",
+        ),
+    ] = BenchmarkSuite.PERFORMANCE,
+    mode: Annotated[
+        BenchmarkMode | None,
+        typer.Option(
+            "--mode",
+            help="Preset mode (overrides config)",
+        ),
+    ] = None,
+    repetitions: Annotated[
+        int | None,
+        typer.Option(
+            "--repetitions",
+            help="Number of measured repetitions (overrides config)",
+            min=1,
+        ),
+    ] = None,
+    warmup: Annotated[
+        int | None,
+        typer.Option(
+            "--warmup",
+            help="Number of warmup runs (overrides config)",
+            min=0,
+        ),
+    ] = None,
+    max_tokens: Annotated[
+        int | None,
+        typer.Option(
+            "--max-tokens",
+            help="Maximum tokens per generation (overrides config)",
+            min=1,
+        ),
+    ] = None,
+    fingerprint: Annotated[
+        bool,
+        typer.Option(
+            "--fingerprint",
+            help="Enable cryptographic fingerprinting of runtime binary and model",
+        ),
+    ] = False,
+    json_output: Annotated[
+        bool,
+        typer.Option(
+            "--json",
+            help="Output machine-readable JSON",
+        ),
+    ] = False,
+) -> None:
+    """Display benchmark execution plan without starting runtime (top-level shortcut)."""
+    benchmark_plan(
+        config=config,
+        suite=suite,
+        mode=mode,
+        repetitions=repetitions,
+        warmup=warmup,
+        max_tokens=max_tokens,
+        fingerprint=fingerprint,
+        json_output=json_output,
+    )
+
+
+@app.command("run")
+def run(  # ruff: ignore[too-many-parameters, too-many-positional-parameters]
+    config: Annotated[
+        Path,
+        typer.Option(
+            "--config",
+            "-c",
+            help="Path to configuration YAML file",
+            exists=True,
+            readable=True,
+        ),
+    ],
+    suite: Annotated[
+        BenchmarkSuite,
+        typer.Option(
+            "--suite",
+            help="Benchmark suite to run",
+        ),
+    ] = BenchmarkSuite.PERFORMANCE,
+    mode: Annotated[
+        BenchmarkMode | None,
+        typer.Option(
+            "--mode",
+            help="Preset mode (overrides config)",
+        ),
+    ] = None,
+    repetitions: Annotated[
+        int | None,
+        typer.Option(
+            "--repetitions",
+            help="Number of measured repetitions (overrides config)",
+            min=1,
+        ),
+    ] = None,
+    warmup: Annotated[
+        int | None,
+        typer.Option(
+            "--warmup",
+            help="Number of warmup runs (overrides config)",
+            min=0,
+        ),
+    ] = None,
+    max_tokens: Annotated[
+        int | None,
+        typer.Option(
+            "--max-tokens",
+            help="Maximum tokens per generation (overrides config)",
+            min=1,
+        ),
+    ] = None,
+    fingerprint: Annotated[
+        bool,
+        typer.Option(
+            "--fingerprint",
+            help="Enable cryptographic fingerprinting of runtime binary and model",
+        ),
+    ] = False,
+    json_output: Annotated[
+        bool,
+        typer.Option(
+            "--json",
+            help="Output machine-readable JSON",
+        ),
+    ] = False,
+) -> None:
+    """Execute complete benchmark lifecycle (top-level shortcut)."""
+    benchmark_run(
+        config=config,
+        suite=suite,
+        mode=mode,
+        repetitions=repetitions,
+        warmup=warmup,
+        max_tokens=max_tokens,
+        fingerprint=fingerprint,
+        json_output=json_output,
+    )
+
+
 @runtime_app.command("validate")
 def runtime_validate(
     config: Annotated[
@@ -504,7 +660,7 @@ def _build_cli_overrides(
 
 
 @benchmark_app.command("plan")
-def benchmark_plan(
+def benchmark_plan(  # ruff: ignore[too-many-parameters, too-many-positional-parameters]
     config: Annotated[
         Path,
         typer.Option(
@@ -570,41 +726,9 @@ def benchmark_plan(
 ) -> None:
     """Display benchmark execution plan without starting runtime."""
     try:
-        base_config, bench_config = _load_benchmark_config(config)
-
-        # Apply suite override
-        if suite:
-            bench_config.suite = suite
-
-        # Apply CLI overrides with deterministic precedence
-        cli_overrides = _build_cli_overrides(mode, repetitions, warmup, max_tokens)
-        effective_config = apply_mode_defaults(bench_config, cli_overrides)
-
-        # Create execution plan
-        plan = create_benchmark_plan(base_config, effective_config)
-        plan["fingerprinting_enabled"] = fingerprint
-        plan["output_directory"] = str(Path(base_config.output.directory) / "benchmarks")
-
-        if json_output:
-            typer.echo(json.dumps(plan, indent=2))
-            return
-
-        # Human-readable output
-        console.rule("[bold]Benchmark Execution Plan[/bold]")
-        console.print(f"Suite: {plan['suite']}")
-        console.print(f"Mode: {plan['mode']}")
-        console.print(f"First-request count: {plan['first_request_count']}")
-        console.print(f"Warmup count: {plan['warmup_count']}")
-        console.print(f"Measured repetition count: {plan['measured_repetition_count']}")
-        console.print(f"Total inference requests: {plan['total_inference_requests']}")
-        console.print(f"Requested tokens per inference: {plan['tokens_per_inference']}")
-        console.print(
-            f"Total requested generation tokens: {plan['total_requested_generation_tokens']}"
+        _execute_benchmark_plan(
+            config, suite, mode, repetitions, warmup, max_tokens, fingerprint, json_output
         )
-        console.print(f"Output location: {plan['output_directory']}")
-        console.print(f"Fingerprinting enabled: {plan['fingerprinting_enabled']}")
-        console.print(f"Context validation: {plan['context_validation']}")
-
     except Exception as e:
         if json_output:
             result = {"valid": False, "error": str(e), "error_type": type(e).__name__}
@@ -615,11 +739,69 @@ def benchmark_plan(
         raise typer.Exit(1) from None
 
 
+def _execute_benchmark_plan(  # ruff: ignore[too-many-parameters, too-many-positional-parameters]
+    config: Path,
+    suite: BenchmarkSuite,
+    mode: BenchmarkMode | None,
+    repetitions: int | None,
+    warmup: int | None,
+    max_tokens: int | None,
+    fingerprint: bool,
+    json_output: bool,
+) -> None:
+    """Execute benchmark plan generation logic."""
+    base_config, bench_config = _load_benchmark_config(config)
+
+    # Apply suite override
+    if suite:
+        bench_config.suite = suite
+
+    # Apply CLI overrides with deterministic precedence
+    cli_overrides = _build_cli_overrides(mode, repetitions, warmup, max_tokens)
+    effective_config = apply_mode_defaults(bench_config, cli_overrides)
+
+    # Create execution plan
+    plan = create_benchmark_plan(base_config, effective_config)
+    plan["fingerprinting_enabled"] = fingerprint
+    plan["output_directory"] = str(Path(base_config.output.directory) / "benchmarks")
+
+    if json_output:
+        typer.echo(json.dumps(plan, indent=2))
+        return
+
+    # Human-readable output
+    console.rule("[bold]Benchmark Execution Plan[/bold]")
+    console.print(f"Suite: {plan['suite']}")
+    console.print(f"Mode: {plan['mode']}")
+    console.print(f"First-request count: {plan['first_request_count']}")
+    console.print(f"Warmup count: {plan['warmup_count']}")
+    console.print(f"Measured repetition count: {plan['measured_repetition_count']}")
+    console.print(f"Total inference requests: {plan['total_inference_requests']}")
+    console.print(f"Requested tokens per inference: {plan['tokens_per_inference']}")
+    console.print(f"Total requested generation tokens: {plan['total_requested_generation_tokens']}")
+    console.print(f"Output location: {plan['output_directory']}")
+    console.print(f"Fingerprinting enabled: {plan['fingerprinting_enabled']}")
+    console.print(f"Context validation: {plan['context_validation']}")
+
+
 def _print_benchmark_result(result, json_output: bool = False) -> bool:
     """Print human-readable benchmark result. Return True if successful."""
     if json_output:
         return result.status.value == "SUCCESS"
 
+    _print_status_header(result)
+    _print_runtime_info(result)
+    _print_timing_info(result)
+    _print_statistics(result)
+    _print_cleanup_info(result)
+    _print_evidence_info(result)
+    _print_error_info(result)
+
+    return result.status.value == "SUCCESS"
+
+
+def _print_status_header(result) -> None:
+    """Print benchmark status header."""
     status_messages = {
         "SUCCESS": "[green]✓ Benchmark completed successfully[/green]",
         "RUNTIME_FAILED": "[red]✗ Benchmark failed: runtime error[/red]",
@@ -639,6 +821,9 @@ def _print_benchmark_result(result, json_output: bool = False) -> bool:
     console.print(f"  Model: {result.model}")
     console.print(f"  Status: {result.status.value}")
 
+
+def _print_runtime_info(result) -> None:
+    """Print runtime information."""
     if result.runtime_status:
         console.print(f"  Runtime Status: {result.runtime_status}")
     if result.runtime_run_id:
@@ -646,6 +831,9 @@ def _print_benchmark_result(result, json_output: bool = False) -> bool:
     if result.runtime_version:
         console.print(f"  Runtime Version: {result.runtime_version}")
 
+
+def _print_timing_info(result) -> None:
+    """Print timing information."""
     if result.startup_seconds is not None:
         console.print(f"  Startup: {result.startup_seconds:.2f}s")
 
@@ -656,43 +844,56 @@ def _print_benchmark_result(result, json_output: bool = False) -> bool:
         successful = [s for s in result.measured_samples if s.status.value == "success"]
         console.print(f"  Measured repetitions: {len(successful)}/{len(result.measured_samples)}")
 
-    if result.statistics:
-        stats = result.statistics
-        if stats.mean_decode_tps:
-            console.print(f"  Mean decode: {stats.mean_decode_tps:.2f} t/s")
-        if stats.median_decode_tps:
-            console.print(f"  Median decode: {stats.median_decode_tps:.2f} t/s")
-        if stats.effective_decode_tps:
-            console.print(f"  Effective decode: {stats.effective_decode_tps:.2f} t/s")
-        if stats.mean_prefill_tps:
-            console.print(f"  Mean prefill: {stats.mean_prefill_tps:.2f} t/s")
-        if stats.mean_ttft_ms:
-            console.print(f"  Mean TTFT: {stats.mean_ttft_ms:.2f} ms")
-        if stats.stdev_decode_tps:
-            console.print(f"  Decode standard deviation: {stats.stdev_decode_tps:.2f} t/s")
-        if stats.cv_decode_tps:
-            console.print(f"  Decode CV: {stats.cv_decode_tps:.2f}%")
 
-    if result.cleanup_verification:
-        cv = result.cleanup_verification
-        proc_exit = "✓" if cv.get("process_exit_verified") else "✗"
-        proc_group = "✓" if cv.get("process_group_cleanup_verified") else "✗"
-        port_rel = "✓" if cv.get("port_release_verified") else "✗"
-        console.print(f"  Runtime cleanup: Process={proc_exit} Group={proc_group} Port={port_rel}")
+def _print_statistics(result) -> None:
+    """Print statistics."""
+    if not result.statistics:
+        return
+    stats = result.statistics
+    if stats.mean_decode_tps:
+        console.print(f"  Mean decode: {stats.mean_decode_tps:.2f} t/s")
+    if stats.median_decode_tps:
+        console.print(f"  Median decode: {stats.median_decode_tps:.2f} t/s")
+    if stats.effective_decode_tps:
+        console.print(f"  Effective decode: {stats.effective_decode_tps:.2f} t/s")
+    if stats.mean_prefill_tps:
+        console.print(f"  Mean prefill: {stats.mean_prefill_tps:.2f} t/s")
+    if stats.mean_ttft_ms:
+        console.print(f"  Mean TTFT: {stats.mean_ttft_ms:.2f} ms")
+    if stats.stdev_decode_tps:
+        console.print(f"  Decode standard deviation: {stats.stdev_decode_tps:.2f} t/s")
+    if stats.cv_decode_tps:
+        console.print(f"  Decode CV: {stats.cv_decode_tps:.2f}%")
 
-    if result.evidence_paths:
-        report_path = result.evidence_paths.get("report")
-        if report_path:
-            console.print(f"  Evidence: {report_path}")
 
+def _print_cleanup_info(result) -> None:
+    """Print cleanup verification info."""
+    if not result.cleanup_verification:
+        return
+    cv = result.cleanup_verification
+    proc_exit = "✓" if cv.get("process_exit_verified") else "✗"
+    proc_group = "✓" if cv.get("process_group_cleanup_verified") else "✗"
+    port_rel = "✓" if cv.get("port_release_verified") else "✗"
+    console.print(f"  Runtime cleanup: Process={proc_exit} Group={proc_group} Port={port_rel}")
+
+
+def _print_evidence_info(result) -> None:
+    """Print evidence path info."""
+    if not result.evidence_paths:
+        return
+    report_path = result.evidence_paths.get("report")
+    if report_path:
+        console.print(f"  Evidence: {report_path}")
+
+
+def _print_error_info(result) -> None:
+    """Print error info."""
     if result.error:
         console.print(f"  Error: {result.error}")
 
-    return result.status.value == "SUCCESS"
-
 
 @benchmark_app.command("run")
-def benchmark_run(
+def benchmark_run(  # ruff: ignore[too-many-parameters, too-many-positional-parameters]
     config: Annotated[
         Path,
         typer.Option(
@@ -758,33 +959,9 @@ def benchmark_run(
 ) -> None:
     """Execute complete benchmark lifecycle."""
     try:
-        base_config, bench_config = _load_benchmark_config(config)
-
-        # Apply suite override
-        if suite:
-            bench_config.suite = suite
-
-        # Apply CLI overrides with deterministic precedence
-        cli_overrides = _build_cli_overrides(mode, repetitions, warmup, max_tokens)
-        effective_config = apply_mode_defaults(bench_config, cli_overrides)
-
-        # Run benchmark
-        runner = BenchmarkRunner(
-            config=base_config,
-            benchmark_config=effective_config,
-            fingerprint=fingerprint,
+        _execute_benchmark_run(
+            config, suite, mode, repetitions, warmup, max_tokens, fingerprint, json_output
         )
-        result = asyncio.run(runner.run())
-
-        if json_output:
-            typer.echo(json.dumps(result.to_dict(), indent=2))
-            if result.status.value != "SUCCESS":
-                raise typer.Exit(1)
-            return
-
-        if not _print_benchmark_result(result):
-            raise typer.Exit(1)
-
     except asyncio.CancelledError:
         if json_output:
             typer.echo(
@@ -792,7 +969,7 @@ def benchmark_run(
             )
         else:
             console.print("[yellow]⚠ Benchmark interrupted[/yellow]")
-        raise typer.Exit(130)
+        raise typer.Exit(130) from None
     except KeyboardInterrupt:
         if json_output:
             typer.echo(
@@ -800,7 +977,7 @@ def benchmark_run(
             )
         else:
             console.print("[yellow]⚠ Benchmark interrupted[/yellow]")
-        raise typer.Exit(130)
+        raise typer.Exit(130) from None
     except Exception as e:
         if json_output:
             typer.echo(
@@ -812,6 +989,45 @@ def benchmark_run(
             console.print("[red]✗ Benchmark failed[/red]")
             console.print(f"  Error: {e}")
         raise typer.Exit(1) from None
+
+
+def _execute_benchmark_run(  # ruff: ignore[too-many-parameters, too-many-positional-parameters]
+    config: Path,
+    suite: BenchmarkSuite,
+    mode: BenchmarkMode | None,
+    repetitions: int | None,
+    warmup: int | None,
+    max_tokens: int | None,
+    fingerprint: bool,
+    json_output: bool,
+) -> None:
+    """Execute benchmark run logic."""
+    base_config, bench_config = _load_benchmark_config(config)
+
+    # Apply suite override
+    if suite:
+        bench_config.suite = suite
+
+    # Apply CLI overrides with deterministic precedence
+    cli_overrides = _build_cli_overrides(mode, repetitions, warmup, max_tokens)
+    effective_config = apply_mode_defaults(bench_config, cli_overrides)
+
+    # Run benchmark
+    runner = BenchmarkRunner(
+        config=base_config,
+        benchmark_config=effective_config,
+        fingerprint=fingerprint,
+    )
+    result = asyncio.run(runner.run())
+
+    if json_output:
+        typer.echo(json.dumps(result.to_dict(), indent=2))
+        if result.status.value != "SUCCESS":
+            raise typer.Exit(1)
+        return
+
+    if not _print_benchmark_result(result):
+        raise typer.Exit(1)
 
 
 if __name__ == "__main__":
