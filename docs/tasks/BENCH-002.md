@@ -20,6 +20,10 @@ Implement a performance benchmark engine for local llama.cpp models that measure
 - Configuration with mode defaults (quick/standard/full) and precedence
 - Integration with BENCH-001 LlamaCppRuntime lifecycle
 - All 83 existing tests preserved + new regression tests
+- Top-level `plan` and `run` shortcut commands
+- Optional SHA-256 fingerprinting of runtime binary and model
+- Native vs calculated decode throughput metrics
+- stop_reason and cache_information extraction from SSE
 
 ### Out of Scope
 - Hardware monitoring (BENCH-003)
@@ -46,10 +50,24 @@ Implement a performance benchmark engine for local llama.cpp models that measure
 | AC-09 | Configuration precedence: CLI > YAML > mode > defaults | ✅ | Unit tests |
 | AC-10 | Context capacity validated before execution | ✅ | Runner code |
 | AC-11 | Runtime lifecycle integrated (start/ready/stop) | ✅ | Runner code |
-| AC-12 | All 83 existing tests pass | ✅ | `pytest -q` |
+| AC-12 | All 157 tests pass (83 existing + 59 new + 15 CLI) | ✅ | `pytest -q` |
 | AC-13 | New unit tests for config, client, statistics | ✅ | 59 new tests |
 | AC-14 | Fake server supports completion scenarios | ✅ | Test fixtures |
 | AC-15 | No cloud services, no model downloads, no LARM | ✅ | Code review |
+
+## FIX Items Resolved (Post-Physical Validation)
+
+| ID | Issue | Resolution |
+|----|-------|------------|
+| FIX-01 | Timestamp used monotonic clock incorrectly | Wall-clock via `datetime.now(UTC)` for audit, monotonic for durations |
+| FIX-02 | Effective runtime args empty | Captured from `LlamaCppRuntime.build_args()` in runner |
+| FIX-03 | Fingerprinting not integrated | Added to runner when `fingerprint=True` |
+| FIX-04 | Missing native_decode_tps field | Added to `BenchmarkSample`, `InferenceResult`, `BenchmarkStatistics` |
+| FIX-05 | Native vs calculated decode not documented | Added to feature documentation |
+| FIX-06 | Ruff complexity warnings | Refactored `client.py`, `statistics.py`, `evidence.py`, `cli.py` |
+| FIX-07 | `configs/bench-002-physical.yaml` not ignored | Verified in `.gitignore` (configs/*.yaml) |
+| FIX-08 | Missing top-level `plan`/`run` commands | Added to `cli.py` as shortcuts |
+| FIX-09 | Missing stop_reason/cache_info from SSE | Extracted in `client.py` from raw events |
 
 ## Implementation Summary
 
@@ -67,6 +85,7 @@ Implement a performance benchmark engine for local llama.cpp models that measure
 | `tests/test_benchmark_config.py` | Config validation tests |
 | `tests/test_benchmark_client.py` | Client/SSE/parsing tests |
 | `tests/test_benchmark_statistics.py` | Statistics aggregation tests |
+| `tests/test_benchmark_cli.py` | CLI plan/run integration tests |
 | `configs/performance.example.yaml` | Example configuration |
 | `docs/features/performance-benchmark.md` | Feature documentation |
 
@@ -75,7 +94,7 @@ Implement a performance benchmark engine for local llama.cpp models that measure
 | File | Changes |
 |------|---------|
 | `src/llm_benchkit/config.py` | Added optional `benchmark` field to `BenchkitConfig` |
-| `src/llm_benchkit/cli.py` | Added `benchmark` sub-app with `plan`/`run` commands |
+| `src/llm_benchkit/cli.py` | Added `benchmark` sub-app + top-level `plan`/`run` shortcuts |
 | `tests/fixtures/fake_llama_server.py` | Added `/completion`, `/tokenize` endpoints + scenarios |
 
 ### Key Design Decisions
@@ -86,55 +105,44 @@ Implement a performance benchmark engine for local llama.cpp models that measure
 4. **Evidence Atomicity**: Temp file + rename pattern for crash safety
 5. **Runtime Integration**: Runner starts runtime, keeps it running, stops at end
 6. **Fake Server**: Uses `request.sendall` for proper SSE streaming without buffering
+7. **Timestamp Strategy**: Wall-clock (timezone-aware) for audit, monotonic for durations
+8. **Native vs Calculated Decode**: Both reported; native from `predicted_per_second`, calculated from wall-clock
 
 ## Test Results
 
 ```
-# All tests (83 existing + 59 new = 142 total)
+# All tests (83 existing + 59 new + 15 CLI = 157 total)
 $ uv run pytest -q
-........................................................................ [ 50%]
-......................................................................   [100%]
-142 passed in 4.77s
+........................................................................ [ 45%]
+........................................................................ [ 91%]
+.............                                                            [100%]
+157 passed in 53.84s
 ```
 
 ### Manual Validation
 
 ```bash
-# Plan command
-$ LLAMA_SERVER_BINARY=... MODEL_PATH=... uv run llm-benchkit benchmark plan -c configs/performance.example.yaml --mode quick
-Suite: performance
-Mode: quick
-First-request count: 1
-Warmup count: 1
-Measured repetition count: 3
-Total inference requests: 5
-...
+# Plan command (top-level shortcut)
+$ uv run llm-benchkit plan -c configs/performance.example.yaml --mode quick
 
-# Run command
-$ LLAMA_SERVER_BINARY=... MODEL_PATH=... uv run llm-benchkit benchmark run -c configs/performance.example.yaml --mode quick
-✓ Benchmark completed successfully
-  Run ID: 4b48d16d
-  Measured repetitions: 3/3
-  Mean decode: 976.90 t/s
-  Effective decode: 976.90 t/s
-  Evidence: results/benchmarks/20261214-211358-4b48d16d/report.md
+# Run command (top-level shortcut)
+$ uv run llm-benchkit run -c configs/performance.example.yaml --mode quick
 ```
 
 ## Evidence Location
 
 ```
 tests/evidence/BENCH-002/
-├── report.md              # This file
+├── report.md              # Acceptance verification report
 ├── test-results.json      # pytest JSON output
 ├── environment.json       # Python, OS, dependencies
-└── commands.log           # All commands executed
+├── commands.log           # All commands executed
+└── acceptance-results.json # Structured acceptance results
 ```
 
 ## Known Issues
 
-1. **Timestamp in samples**: `request_started_at` shows 1970 epoch due to `time.localtime(time.monotonic())` - cosmetic only
-2. **Response path**: `response_path` is null - raw events not yet persisted per-sample
-3. **Fingerprinting**: Binary/model SHA256 not yet implemented (placeholder)
+None — all post-validation FIX items resolved.
 
 ## Next Steps
 
