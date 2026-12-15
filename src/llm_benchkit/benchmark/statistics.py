@@ -9,6 +9,72 @@ from llm_benchkit.benchmark.models import (
     SampleStatus,
 )
 
+MIN_SAMPLES_FOR_STDEV = 2
+
+
+def _compute_basic_stats(values: list[float]) -> dict[str, float]:
+    """Compute basic statistics for a list of values."""
+    return {
+        "mean": statistics.mean(values),
+        "median": statistics.median(values),
+        "min": min(values),
+        "max": max(values),
+    }
+
+
+def _compute_extended_stats(values: list[float]) -> dict[str, float | None]:
+    """Compute extended statistics including stdev and CV."""
+    basic = _compute_basic_stats(values)
+    result = dict(basic)
+    if len(values) >= MIN_SAMPLES_FOR_STDEV:
+        stdev = statistics.stdev(values)
+        result["stdev"] = stdev
+        if basic["mean"] and basic["mean"] > 0:
+            result["cv"] = (stdev / basic["mean"]) * 100
+        else:
+            result["cv"] = None
+    else:
+        result["stdev"] = None
+        result["cv"] = None
+    return result
+
+
+def _set_throughput_stats(
+    stats: BenchmarkStatistics,
+    prefix: str,
+    values: list[float],
+) -> None:
+    """Set throughput statistics on stats object."""
+    if not values:
+        return
+    ext = _compute_extended_stats(values)
+    setattr(stats, f"mean_{prefix}_tps", ext["mean"])
+    setattr(stats, f"median_{prefix}_tps", ext["median"])
+    setattr(stats, f"min_{prefix}_tps", ext["min"])
+    setattr(stats, f"max_{prefix}_tps", ext["max"])
+    setattr(stats, f"stdev_{prefix}_tps", ext["stdev"])
+    setattr(stats, f"cv_{prefix}_tps", ext["cv"])
+
+
+def _set_latency_stats(
+    stats: BenchmarkStatistics,
+    prefix: str,
+    values: list[float],
+    unit_ms: bool = True,
+) -> None:
+    """Set latency statistics on stats object."""
+    if not values:
+        return
+    ext = _compute_extended_stats(values)
+    suffix = "_ms" if unit_ms else "_s"
+    divisor = 1 if unit_ms else 1000
+    setattr(stats, f"mean_{prefix}{suffix}", ext["mean"] / divisor)
+    setattr(stats, f"median_{prefix}{suffix}", ext["median"] / divisor)
+    setattr(stats, f"min_{prefix}{suffix}", ext["min"] / divisor)
+    setattr(stats, f"max_{prefix}{suffix}", ext["max"] / divisor)
+    setattr(stats, f"stdev_{prefix}{suffix}", ext["stdev"] / divisor if ext["stdev"] else None)
+    setattr(stats, f"cv_{prefix}{suffix}", ext["cv"])
+
 
 def aggregate_samples(samples: list[BenchmarkSample]) -> BenchmarkStatistics:
     """Aggregate valid measured samples into statistics."""
@@ -28,53 +94,27 @@ def aggregate_samples(samples: list[BenchmarkSample]) -> BenchmarkStatistics:
     if not valid_samples:
         return stats
 
-    # Decode throughput
+    # Decode throughput (calculated: tokens / generation_ms)
     decode_values = [s.decode_tps for s in valid_samples if s.decode_tps is not None]
-    if decode_values:
-        stats.mean_decode_tps = statistics.mean(decode_values)
-        stats.median_decode_tps = statistics.median(decode_values)
-        stats.min_decode_tps = min(decode_values)
-        stats.max_decode_tps = max(decode_values)
-        if len(decode_values) >= 2:
-            stats.stdev_decode_tps = statistics.stdev(decode_values)
-            if stats.mean_decode_tps and stats.mean_decode_tps > 0:
-                stats.cv_decode_tps = (stats.stdev_decode_tps / stats.mean_decode_tps) * 100
+    _set_throughput_stats(stats, "decode", decode_values)
+
+    # Native decode throughput (from llama.cpp: (predicted_n - 1) / predicted_ms)
+    native_decode_values = [
+        s.native_decode_tps for s in valid_samples if s.native_decode_tps is not None
+    ]
+    _set_throughput_stats(stats, "native_decode", native_decode_values)
 
     # Prefill throughput
     prefill_values = [s.prefill_tps for s in valid_samples if s.prefill_tps is not None]
-    if prefill_values:
-        stats.mean_prefill_tps = statistics.mean(prefill_values)
-        stats.median_prefill_tps = statistics.median(prefill_values)
-        stats.min_prefill_tps = min(prefill_values)
-        stats.max_prefill_tps = max(prefill_values)
-        if len(prefill_values) >= 2:
-            stats.stdev_prefill_tps = statistics.stdev(prefill_values)
-            if stats.mean_prefill_tps and stats.mean_prefill_tps > 0:
-                stats.cv_prefill_tps = (stats.stdev_prefill_tps / stats.mean_prefill_tps) * 100
+    _set_throughput_stats(stats, "prefill", prefill_values)
 
     # TTFT
     ttft_values = [s.ttft_ms for s in valid_samples if s.ttft_ms is not None]
-    if ttft_values:
-        stats.mean_ttft_ms = statistics.mean(ttft_values)
-        stats.median_ttft_ms = statistics.median(ttft_values)
-        stats.min_ttft_ms = min(ttft_values)
-        stats.max_ttft_ms = max(ttft_values)
-        if len(ttft_values) >= 2:
-            stats.stdev_ttft_ms = statistics.stdev(ttft_values)
-            if stats.mean_ttft_ms and stats.mean_ttft_ms > 0:
-                stats.cv_ttft_ms = (stats.stdev_ttft_ms / stats.mean_ttft_ms) * 100
+    _set_latency_stats(stats, "ttft", ttft_values, unit_ms=True)
 
     # End-to-end latency
     e2e_values = [s.end_to_end_ms for s in valid_samples if s.end_to_end_ms is not None]
-    if e2e_values:
-        stats.mean_end_to_end_s = statistics.mean(e2e_values) / 1000
-        stats.median_end_to_end_s = statistics.median(e2e_values) / 1000
-        stats.min_end_to_end_s = min(e2e_values) / 1000
-        stats.max_end_to_end_s = max(e2e_values) / 1000
-        if len(e2e_values) >= 2:
-            stats.stdev_end_to_end_s = statistics.stdev(e2e_values) / 1000
-            if stats.mean_end_to_end_s and stats.mean_end_to_end_s > 0:
-                stats.cv_end_to_end_s = (stats.stdev_end_to_end_s / stats.mean_end_to_end_s) * 100
+    _set_latency_stats(stats, "end_to_end", e2e_values, unit_ms=False)
 
     # Generated tokens
     token_values = [s.generated_tokens for s in valid_samples if s.generated_tokens is not None]
@@ -120,7 +160,7 @@ def validate_timing_consistency(
 
 def calculate_cv(values: list[float]) -> float | None:
     """Calculate coefficient of variation as percentage."""
-    if len(values) < 2:
+    if len(values) < MIN_SAMPLES_FOR_STDEV:
         return None
     mean_val = statistics.mean(values)
     if mean_val == 0:

@@ -13,6 +13,7 @@ from llm_benchkit.benchmark.models import (
     BenchmarkResult,
     BenchmarkSample,
     BenchmarkStatus,
+    ReproducibilityInput,
     collect_reproducibility_metadata,
     fingerprint_model_shards,
     fingerprint_runtime_binary,
@@ -91,9 +92,14 @@ class BenchmarkRunner:
 
     async def _prepare(self) -> None:
         """Validate configuration and collect metadata."""
+        # Build effective runtime arguments (reuses BENCH-001 logic, does not start runtime)
+        runtime_for_args = LlamaCppRuntime(self.config)
+        effective_runtime_args = runtime_for_args.build_args()
+
         # Create and persist execution plan
         plan = create_benchmark_plan(self.config, self.benchmark_config)
         plan["fingerprinting_enabled"] = self.fingerprint
+        plan["effective_runtime_args"] = effective_runtime_args
         self.evidence.persist_plan(plan)
 
         # Persist initial configuration
@@ -106,23 +112,32 @@ class BenchmarkRunner:
 
         # Collect reproducibility metadata
         repro_meta = collect_reproducibility_metadata(
-            config_path=Path(),  # Will be filled by caller
-            benchmark_config=self.benchmark_config,
-            runtime_config=self.config.runtime,
-            model_config=self.config.model,
-            runtime_binary=self.config.runtime.binary,
-            model_path=self.config.model.path,
+            ReproducibilityInput(
+                config_path=Path(),  # Will be filled by caller
+                benchmark_config=self.benchmark_config,
+                runtime_config=self.config.runtime,
+                model_config=self.config.model,
+                runtime_binary=self.config.runtime.binary,
+                model_path=self.config.model.path,
+            )
         )
         repro_meta["run_id"] = self.result.run_id
         repro_meta["runtime_version"] = ""  # Filled after runtime start
+        repro_meta["effective_runtime_args"] = effective_runtime_args
 
         # Fingerprinting if enabled
         fingerprints = {}
         if self.fingerprint:
             fingerprint_start = time.monotonic()
-            fingerprints["runtime_binary"] = fingerprint_runtime_binary(self.config.runtime.binary)
-            fingerprints["model_shards"] = fingerprint_model_shards(self.config.model.path)
+            runtime_sha256 = fingerprint_runtime_binary(self.config.runtime.binary)
+            model_shards = fingerprint_model_shards(self.config.model.path)
+            fingerprints["runtime_binary"] = runtime_sha256
+            fingerprints["model_shards"] = model_shards
             fingerprints["fingerprinting_duration_seconds"] = time.monotonic() - fingerprint_start
+            # Update reproducibility metadata with actual fingerprints
+            if self.result.reproducibility:
+                self.result.reproducibility["runtime_binary_sha256"] = runtime_sha256
+                self.result.reproducibility["model_shards_sha256"] = model_shards
         else:
             fingerprints["runtime_binary"] = "not_collected"
             fingerprints["model_shards"] = "not_collected"
@@ -160,12 +175,12 @@ class BenchmarkRunner:
         # Verify runtime is actually responsive
         healthy = await self.client.health_check()
         if not healthy:
-            raise RuntimeError("Runtime health check failed after lifecycle completion")
+            raise RuntimeError("Health check failed after lifecycle completion")  # ruff: ignore[raise-exception-with-message]
 
     async def _validate_context(self) -> None:
         """Validate prompt fits in context with generation budget."""
         if not self.client:
-            raise RuntimeError("Client not initialized")
+            raise RuntimeError("Client not initialized")  # ruff: ignore[raise-exception-with-message]
 
         # Tokenize prompt
         prompt_tokens = await self.client.tokenize(self.benchmark_config.prompt)
@@ -173,7 +188,7 @@ class BenchmarkRunner:
             # Try to get context size from props as fallback
             context_size = await self.client.get_context_size()
             if context_size is None:
-                raise RuntimeError("Cannot validate context capacity: tokenization unavailable")
+                raise RuntimeError("Cannot validate context: tokenization unavailable")  # ruff: ignore[raise-exception-with-message]
 
             # Estimate based on character count (rough approximation)
             estimated_tokens = len(self.benchmark_config.prompt) // 4
@@ -188,15 +203,16 @@ class BenchmarkRunner:
 
         total_needed = prompt_tokens + self.benchmark_config.max_tokens
         if total_needed > context_size:
-            raise RuntimeError(
+            raise RuntimeError(  # ruff: ignore[raise-exception-with-message]
                 f"Prompt + generation ({total_needed} tokens) exceeds context size ({context_size})"
             )
 
         # Account for parallel slots
         effective_context = context_size // max(1, self.config.parameters.parallel)
         if total_needed > effective_context:
-            raise RuntimeError(
-                f"Prompt + generation ({total_needed} tokens) exceeds effective context per slot ({effective_context})"
+            raise RuntimeError(  # ruff: ignore[raise-exception-with-message]
+                f"Prompt + generation ({total_needed} tokens) exceeds effective "
+                f"context per slot ({effective_context})"
             )
 
         # Store for performance suite
@@ -258,14 +274,23 @@ class BenchmarkRunner:
             self.runtime.stop()
             self.result.shutdown_seconds = self.runtime.lifecycle.shutdown_duration
 
+            # Persist runtime evidence (lifecycle.json, metadata.json, report.md)
+            try:
+                await self.runtime.persist_evidence({})
+            except Exception as e:
+                # Runtime lifecycle succeeded but evidence persistence failed
+                self.runtime.lifecycle.overall_status = "EVIDENCE_FAILED"
+                self.runtime.lifecycle.failure_reason = str(e)
+
             # Verify cleanup
+            lifecycle = self.runtime.lifecycle
             self.result.cleanup_verification = {
-                "process_exit_verified": self.runtime.lifecycle.process_exit_verified,
-                "process_group_cleanup_verified": self.runtime.lifecycle.process_group_cleanup_verified,
-                "port_release_verified": self.runtime.lifecycle.port_release_verified,
+                "process_exit_verified": lifecycle.process_exit_verified,
+                "process_group_cleanup_verified": lifecycle.process_group_cleanup_verified,
+                "port_release_verified": lifecycle.port_release_verified,
             }
 
-            # Update runtime reference with actual cleanup verification
+            # Update runtime reference with actual cleanup verification AND complete evidence paths
             self.evidence.update_runtime_reference_cleanup(self.runtime.lifecycle)
 
         # Close client
@@ -294,34 +319,8 @@ class BenchmarkRunner:
         self.result.completed_at = datetime.now().isoformat()
         self.result.duration_seconds = time.monotonic() - self._benchmark_start_time
 
-        # Ensure runtime cleanup
-        if self.runtime:
-            try:
-                self.runtime.stop()
-                if self.runtime.lifecycle:
-                    self.result.cleanup_verification = {
-                        "process_exit_verified": self.runtime.lifecycle.process_exit_verified,
-                        "process_group_cleanup_verified": self.runtime.lifecycle.process_group_cleanup_verified,
-                        "port_release_verified": self.runtime.lifecycle.port_release_verified,
-                    }
-                    # Update runtime reference with actual cleanup verification
-                    self.evidence.update_runtime_reference_cleanup(self.runtime.lifecycle)
-            except Exception:
-                pass
-
-        if self.client:
-            try:
-                await self.client.close()
-            except Exception:
-                pass
-
-        # Persist failure evidence
-        try:
-            self.evidence.persist_benchmark_result(self.result)
-            self.evidence.persist_report(self.result)
-            self.result.evidence_paths = self.evidence.get_evidence_paths()
-        except EvidencePersistenceError:
-            self.result.status = BenchmarkStatus.EVIDENCE_FAILED
+        await self._cleanup_runtime_and_client()
+        await self._persist_final_evidence(fail_on_error=True)
 
     async def _handle_interruption(self, reason: str) -> None:
         """Handle controller interruption."""
@@ -330,18 +329,14 @@ class BenchmarkRunner:
         self.result.completed_at = datetime.now().isoformat()
         self.result.duration_seconds = time.monotonic() - self._benchmark_start_time
 
-        # Ensure runtime cleanup
+        await self._cleanup_runtime_and_client()
+        await self._persist_final_evidence(fail_on_error=False)
+
+    async def _cleanup_runtime_and_client(self) -> None:
+        """Stop runtime, persist runtime evidence, close client."""
         if self.runtime:
             try:
-                self.runtime.stop()
-                if self.runtime.lifecycle:
-                    self.result.cleanup_verification = {
-                        "process_exit_verified": self.runtime.lifecycle.process_exit_verified,
-                        "process_group_cleanup_verified": self.runtime.lifecycle.process_group_cleanup_verified,
-                        "port_release_verified": self.runtime.lifecycle.port_release_verified,
-                    }
-                    # Update runtime reference with actual cleanup verification
-                    self.evidence.update_runtime_reference_cleanup(self.runtime.lifecycle)
+                self._stop_runtime_and_persist_evidence()
             except Exception:
                 pass
 
@@ -351,13 +346,32 @@ class BenchmarkRunner:
             except Exception:
                 pass
 
-        # Persist partial evidence
+    def _stop_runtime_and_persist_evidence(self) -> None:
+        """Stop runtime and persist its evidence."""
+        self.runtime.stop()
+        if self.runtime.lifecycle:
+            try:
+                asyncio.run(self.runtime.persist_evidence({}))
+            except Exception:
+                pass
+            lc = self.runtime.lifecycle
+            self.result.cleanup_verification = {
+                "process_exit_verified": lc.process_exit_verified,
+                "process_group_cleanup_verified": lc.process_group_cleanup_verified,
+                "port_release_verified": lc.port_release_verified,
+            }
+            self.evidence.update_runtime_reference_cleanup(self.runtime.lifecycle)
+
+    async def _persist_final_evidence(self, fail_on_error: bool) -> None:
+        """Persist benchmark result and report."""
         try:
             self.evidence.persist_benchmark_result(self.result)
             self.evidence.persist_report(self.result)
             self.result.evidence_paths = self.evidence.get_evidence_paths()
         except EvidencePersistenceError:
-            self.result.status = BenchmarkStatus.EVIDENCE_FAILED
+            if fail_on_error:
+                self.result.status = BenchmarkStatus.EVIDENCE_FAILED
+            self.result.evidence_paths = self.evidence.get_evidence_paths()
 
 
 def create_benchmark_plan(
