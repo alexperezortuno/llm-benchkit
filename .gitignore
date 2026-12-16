@@ -14,6 +14,7 @@ htmlcov/
 dmypy.json
 .pyre/
 .ruff_cache/
+opencode.json
 
 # Virtual environments
 .venv/
