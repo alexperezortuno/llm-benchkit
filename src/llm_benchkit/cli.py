@@ -32,6 +32,7 @@ from llm_benchkit.matrix import (
     MatrixState,
 )
 from llm_benchkit.monitoring import MonitoringConfig, detect_capabilities
+from llm_benchkit.results.cli import results_app
 from llm_benchkit.runtime import LlamaCppRuntime
 
 try:
@@ -104,6 +105,8 @@ matrix_app = typer.Typer(
     no_args_is_help=True,
 )
 app.add_typer(matrix_app, name="matrix")
+
+app.add_typer(results_app, name="results")
 
 
 def check_binary(name: str, path: str | None = None) -> dict:
