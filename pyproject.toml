@@ -23,6 +23,7 @@ dependencies = [
     "httpx>=0.27.0",
     "pydantic>=2.8.0",
     "pyyaml>=6.0.1",
+    "psutil>=5.9.0",
 ]
 
 [project.optional-dependencies]
@@ -32,6 +33,9 @@ dev = [
     "ruff>=0.5.0",
     "mkdocs>=1.5.0",
     "mkdocs-material>=9.5.0",
+]
+nvidia = [
+    "nvidia-ml-py>=12.0.0",
 ]
 
 [project.scripts]
@@ -48,6 +52,7 @@ dev = [
     "ruff>=0.5.0",
     "mkdocs>=1.5.0",
     "mkdocs-material>=9.5.0",
+    "pytest-json-report>=1.5.0",
 ]
 
 [tool.ruff]
@@ -56,8 +61,54 @@ line-length = 100
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "W", "UP", "B", "C4", "PL", "RUF", "PTH", "TRY", "TID", "PYI"]
-ignore = ["import-outside-top-level", "non-empty-init-module"]
+ignore = [
+    "import-outside-top-level",
+    "non-empty-init-module",
+    # Pydantic validators raise ValueError/TypeError with descriptive messages.
+    "raise-exception-with-message",
+    # Tests assert on concrete metric values.
+    "magic-value-comparison",
+    "float-equality-comparison",
+]
 preview = true
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = [
+    "magic-value-comparison",
+    "float-equality-comparison",
+    "unused-unpacked-variable",
+    "unused-self",
+    "assert-raises-exception-or-base-exception",
+    "used-dummy-variable",
+    "unused-async",
+    "useless-else-on-loop",
+]
+"src/llm_benchkit/matrix/**" = [
+    # The matrix engine coordinates long, ordered execution sequences.
+    "too-many-statements",
+    "too-many-statements-in-try-clause",
+    "try-consider-else",
+    "too-many-parameters",
+    "too-many-positional-parameters",
+    "unused-self",
+]
+"src/llm_benchkit/cli.py" = [
+    # CLI orchestration wraps long command flows.
+    "too-many-statements-in-try-clause",
+    "too-many-statements",
+]
+"src/llm_benchkit/results/**" = [
+    # Import and reporting orchestration sequences are long by design.
+    "too-many-statements",
+    "too-many-statements-in-try-clause",
+    "try-consider-else",
+    "too-many-parameters",
+    "too-many-positional-parameters",
+    "unused-self",
+    "too-many-locals",
+    "too-many-branches",
+    "too-many-public-methods",
+]
 
 [tool.ruff.format]
 quote-style = "double"

@@ -210,6 +210,19 @@ run_dir/
 └── report.md            # Human-readable report
 ```
 
+### Mandatory Evidence Files
+
+All seven files are required for a successful lifecycle check:
+1. `arguments.json` — Effective argument vector passed to llama-server
+2. `configuration.json` — Full resolved configuration (validated)
+3. `runtime.stdout.log` — Process stdout (may be empty)
+4. `runtime.stderr.log` — Process stderr (captures startup errors)
+5. `lifecycle.json` — Complete `LifecycleResult` serialization
+6. `metadata.json` — Collected server metadata (empty object if endpoints unavailable)
+7. `report.md` — Human-readable summary report
+
+If any mandatory file fails to persist, the overall status becomes `EVIDENCE_FAILED` and the CLI returns exit code 1.
+
 ### LifecycleResult Fields
 
 | Field | Type | Description |
@@ -218,7 +231,7 @@ run_dir/
 | `run_id` | str | Unique 8-char run identifier |
 | `model_name` | str | Model name from config |
 | `runtime_binary` | str | Binary path from config |
-| `runtime_version` | str \| None | From `/props` version field |
+| `runtime_version` | str \| None | From binary `--version` flag (bounded timeout, no model server); fallback to `/props` version field |
 | `effective_args` | list[str] | Full argument vector |
 | `pid` | int \| None | Process PID |
 | `pgid` | int \| None | Process group ID |
@@ -233,7 +246,7 @@ run_dir/
 | `process_exit_verified` | bool | Process reaped |
 | `process_group_cleanup_verified` | bool | PG fully cleaned |
 | `port_release_verified` | bool | Port free |
-| `overall_status` | str | "SUCCESS" \| "PARTIAL_CLEANUP" \| "FAILED" |
+| `overall_status` | str | "SUCCESS" \| "PARTIAL_CLEANUP" \| "FAILED" \| "EVIDENCE_FAILED" |
 | `failure_reason` | str \| None | Error message if failed |
 | `evidence_paths` | dict[str, str] | Paths to evidence files |
 
@@ -262,8 +275,8 @@ uv run llm-benchkit runtime args --config config.yaml [--json]
 
 | Code | Meaning |
 |------|---------|
-| 0 | SUCCESS (all verifications passed) |
-| 1 | FAILED or PARTIAL_CLEANUP |
+| 0 | SUCCESS (all verifications passed, evidence persisted) |
+| 1 | FAILED, PARTIAL_CLEANUP, or EVIDENCE_FAILED |
 
 ## Troubleshooting
 
@@ -275,6 +288,9 @@ uv run llm-benchkit runtime args --config config.yaml [--json]
 | `MissingFlagsError` | Old llama.cpp version | Update llama.cpp or check binary |
 | `PARTIAL_CLEANUP` status | Process group or port not cleaned | Check for zombie processes, port conflicts |
 | `FAILED` status | Any lifecycle error | Check `failure_reason` and evidence logs |
+| `EVIDENCE_FAILED` status | Mandatory evidence write failed | Check disk space, permissions, output directory |
+| `Evidence: N/A` in CLI output | Evidence persistence not triggered | Fixed in FIX-01: evidence now persists without explicit `evidence_dir` parameter |
+| Incomplete evidence on SIGINT | Controller interrupted before persistence | Fixed in CLOSE-04: `CancelledError`/`KeyboardInterrupt` now trigger evidence persistence before re-raising |
 
 ## Relevant Source Files and Tests
 
@@ -282,7 +298,7 @@ uv run llm-benchkit runtime args --config config.yaml [--json]
 |------|---------|
 | `src/llm_benchkit/runtime/llamacpp.py` | Lifecycle manager implementation |
 | `src/llm_benchkit/runtime/exceptions.py` | Custom exception hierarchy |
-| `tests/test_runtime_lifecycle.py` | Lifecycle tests (19 tests) |
+| `tests/test_runtime_lifecycle.py` | Lifecycle tests (26 tests) |
 | `tests/test_runtime_cli.py` | CLI integration tests |
 | `tests/fixtures/fake_llama_server.py` | Test double for llama-server |
 
@@ -294,3 +310,4 @@ uv run llm-benchkit runtime args --config config.yaml [--json]
 4. **No automatic restart** — Failed lifecycles are not automatically retried.
 5. **Single runtime instance** — No built-in support for managing multiple concurrent runtimes.
 6. **Health endpoint coupling** — Assumes llama-server `/health` endpoint with `{"status": "ok"}` format.
+7. **SIGINT/SIGTERM during lifecycle** — Controller interruption (SIGINT/SIGTERM) triggers evidence persistence before re-raising; however, SIGKILL (signal 9) cannot be caught and will leave evidence incomplete.

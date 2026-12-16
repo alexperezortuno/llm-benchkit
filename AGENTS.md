@@ -12,13 +12,15 @@ Local-first benchmarking toolkit for evaluating and optimizing local LLM inferen
 - **Configuration**: Pydantic v2, YAML
 - **Runtime communication**: HTTPX to llama.cpp server
 - **Monitoring**: psutil, NVML (future)
-- **Storage**: SQLite (future)
+- **Storage**: SQLite (results database)
 - **Documentation**: MkDocs Material
 
 ## Feature Documentation
 
 - **Runtime Configuration**: `docs/features/runtime-configuration.md`
 - **Runtime Lifecycle**: `docs/features/runtime-lifecycle.md`
+- **Performance Benchmark**: `docs/features/performance-benchmark.md`
+- **Configuration Matrix**: `docs/features/configuration-matrix.md`
 
 ## Repository Structure
 
@@ -34,20 +36,46 @@ llm-benchkit/
 ├── uv.lock
 ├── mkdocs.yml
 ├── configs/
-│   └── README.md
+│   ├── README.md
+│   └── bench-004-physical.yaml
 ├── src/
 │   └── llm_benchkit/
 │       ├── __init__.py
 │       ├── __main__.py
 │       ├── cli.py
 │       ├── config.py
-│       └── runtime/
+│       ├── runtime/
+│       │   ├── __init__.py
+│       │   ├── llamacpp.py
+│       │   └── exceptions.py
+│       ├── benchmark/
+│       │   ├── __init__.py
+│       │   ├── client.py
+│       │   ├── evidence.py
+│       │   ├── models.py
+│       │   ├── performance.py
+│       │   ├── runner.py
+│       │   └── statistics.py
+│       ├── monitoring/
+│       │   ├── __init__.py
+│       │   └── capabilities.py
+│       └── matrix/
 │           ├── __init__.py
-│           ├── llamacpp.py
-│           └── exceptions.py
+│           ├── checkpoint.py
+│           ├── evidence.py
+│           ├── generator.py
+│           ├── models.py
+│           ├── planner.py
+│           └── runner.py
 ├── tests/
+│   ├── test_benchmark_cli.py
+│   ├── test_benchmark_client.py
+│   ├── test_benchmark_config.py
+│   ├── test_benchmark_statistics.py
 │   ├── test_cli.py
 │   ├── test_config.py
+│   ├── test_matrix.py
+│   ├── test_matrix_execution.py
 │   ├── test_runtime_args.py
 │   ├── test_runtime_cli.py
 │   ├── test_runtime_lifecycle.py
@@ -55,8 +83,10 @@ llm-benchkit/
 │   ├── test_version_consistency.py
 │   └── evidence/
 │       ├── BENCH-000/
-│       └── BENCH-001/
-│           └── corrections/
+│       ├── BENCH-001/
+│       ├── BENCH-002/
+│       ├── BENCH-003/
+│       └── BENCH-004/
 └── docs/
     ├── index.md
     ├── getting-started.md
@@ -65,14 +95,18 @@ llm-benchkit/
     ├── benchmarking-methodology.md
     ├── features/
     │   ├── runtime-configuration.md
-    │   └── runtime-lifecycle.md
+    │   ├── runtime-lifecycle.md
+    │   ├── performance-benchmark.md
+    │   └── configuration-matrix.md
     ├── development/
     │   ├── agent-workflow.md
     │   └── testing.md
     └── tasks/
         ├── index.md
         ├── BENCH-000.md
-        └── BENCH-001.md
+        ├── BENCH-001.md
+        ├── BENCH-002.md
+        └── BENCH-004.md
 ```
 
 ## Development Commands
@@ -149,8 +183,8 @@ Each task (BENCH-XXX) has:
 - Documentation
 - Operator validation gate
 
-**Current task**: BENCH-001 (Runtime Lifecycle) — **HUMAN_VALIDATION_PENDING**
-**Next task**: BENCH-002 (Performance Benchmark Engine) — **requires explicit authorization**
+**Current task**: BENCH-005 (Results and Reporting) — **ACCEPTED**
+**Next task**: BENCH-006 (Context Benchmark) — **requires explicit authorization**
 
 ## Human Validation Gates
 
@@ -218,16 +252,16 @@ Future agents should consult existing feature documentation before broad reposit
 - Fabricating missing measurements
 - Claiming physical validation on untested platforms
 
-## Current Implementation Status (BENCH-001)
+## Current Implementation Status (BENCH-005)
 
-### Implemented (BENCH-000 + BENCH-001)
+### Implemented (BENCH-000 through BENCH-005)
 - Python package with uv, src layout, version 0.1.0
 - CLI: `--help`, `--version`, `doctor` (human + JSON)
 - Environment detection: Python, OS, CPU, llama-server, nvidia-smi, powermetrics
 - Explicit runtime binary validation
 - MkDocs Material documentation structure
 - Test suite: CLI, version, doctor (human/JSON), binary validation
-- Ruff linting/formatting (0 violations)
+- Ruff linting/formatting
 - MIT license
 - Benchmarking methodology documentation (docs/benchmarking-methodology.md)
 - Roadmap documentation (docs/roadmap.md)
@@ -237,18 +271,46 @@ Future agents should consult existing feature documentation before broad reposit
 - **CLI commands**: `runtime validate`, `runtime args`, `runtime check`
 - **Custom exception hierarchy** for precise error handling
 - **Evidence persistence** (per-run artifacts, JSON + Markdown reports)
-- **76 automated tests** covering all lifecycle scenarios
-- **Feature documentation**: runtime-configuration.md, runtime-lifecycle.md
-- **Task documentation**: BENCH-001.md with full acceptance criteria
+- **Performance benchmark engine** (BENCH-002): native `/completion` SSE streaming,
+  first-request/warmup/measured phases, statistical aggregation, optional
+  SHA-256 fingerprinting
+- **CLI commands**: `benchmark plan`, `benchmark run` + top-level `plan`, `run`
+- **Hardware capability detection** (`hardware inspect`); monitoring telemetry
+  providers are absent, so monitoring is an optional dependency
+- **Configuration matrix engine** (BENCH-004): optional `matrix` YAML section,
+  Cartesian and explicit strategies, include/exclude rules, deduplication,
+  stable SHA-256 configuration IDs, planning without runtime startup,
+  sequential execution, failure handling, atomic checkpoints, resume with
+  explicit retry, execution limits, matrix evidence
+- **CLI commands**: `matrix validate`, `matrix plan`, `matrix run`,
+  `matrix resume`, `matrix status`
+- **Results and reporting subsystem** (BENCH-005): standalone stdlib-only
+  `results/` package, versioned SQLite schema, runtime/benchmark/matrix
+  evidence import with null preservation, idempotent re-import, path-independent
+  source identity, historical metric reconciliation with per-metric provenance,
+  dry-run import, query (list/show), comparison (COMPARABLE/NOT_COMPARABLE),
+  JSON/CSV/Markdown export, offline SVG charts, standalone HTML/Markdown
+  reports, database reconstruction
+- **CLI commands**: `results init`, `results import`, `results list`,
+  `results show`, `results compare`, `results export`, `results report`,
+  `results chart`
+- **397 automated tests** covering all scenarios
+- **Feature documentation**: runtime-configuration.md, runtime-lifecycle.md,
+  performance-benchmark.md, configuration-matrix.md, results-and-reporting.md,
+  results-database.md
+- **Task documentation**: BENCH-000.md, BENCH-001.md, BENCH-002.md,
+  BENCH-004.md, BENCH-005.md
 
 ### Not Implemented (Future Tasks)
-- Performance benchmark engine (BENCH-002)
-- Hardware monitoring (BENCH-003)
-- Configuration matrix (BENCH-004)
-- Results storage and reporting (BENCH-005)
 - Context benchmark (BENCH-006)
 - Code quality benchmark (BENCH-007)
 - Agent benchmark (BENCH-008)
 - Scoring and ranking (BENCH-009)
 - LARM integration (BENCH-010)
 - Cross-platform validation (BENCH-011)
+
+### Closed With Limitations
+- Hardware monitoring telemetry providers (BENCH-003) — the configuration
+  surface and capability detection exist, the telemetry providers do not.
+  Monitoring is an optional dependency; the benchmark and matrix engines
+  operate without it.

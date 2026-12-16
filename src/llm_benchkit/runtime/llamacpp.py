@@ -21,6 +21,7 @@ from llm_benchkit.runtime.exceptions import (
     BinaryNotExecutableError,
     BinaryNotFileError,
     BinaryNotFoundError,
+    EvidencePersistenceError,
     FlagConflictError,
     FlagVerifyError,
     FlagVerifyTimeoutError,
@@ -251,6 +252,26 @@ class LlamaCppRuntime:
         )
         return result.stdout + result.stderr
 
+    def _collect_runtime_version(self) -> str | None:
+        """Collect runtime version from binary --version flag.
+
+        Does not start a model server. Uses bounded timeout.
+        Returns None if version cannot be determined.
+        """
+        try:
+            result = subprocess.run(
+                [self.config.runtime.binary, "--version"],
+                check=False,
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+        except Exception:
+            return None
+
+        output = (result.stdout or result.stderr).strip()
+        return output if output else None
+
     def _check_required_flags(self, help_text: str) -> list[str]:
         """Check required flags in help text, return missing flags."""
         required_flags = [
@@ -364,6 +385,9 @@ class LlamaCppRuntime:
         self.lifecycle.evidence_paths["stdout_log"] = str(self.stdout_log)
         self.lifecycle.evidence_paths["stderr_log"] = str(self.stderr_log)
 
+        # Collect runtime version from binary --version (does not start model server)
+        self.lifecycle.runtime_version = self._collect_runtime_version()
+
     async def wait_until_ready(self) -> None:
         """Wait for runtime to become ready via health checks."""
         if self.state != RuntimeState.STARTING:
@@ -440,7 +464,8 @@ class LlamaCppRuntime:
 
         metadata = {k: v for k, v in metadata.items() if v is not None}
 
-        if "props" in metadata:
+        # Use version from binary --version if available; otherwise try /props endpoint
+        if self.lifecycle.runtime_version is None and "props" in metadata:
             props = metadata["props"]
             self.lifecycle.runtime_version = props.get("version")
 
@@ -555,10 +580,13 @@ class LlamaCppRuntime:
         if self._stderr_file:
             self._stderr_file.close()
 
-        if self.lifecycle.process_exit_verified and self.lifecycle.port_release_verified:
-            self.lifecycle.overall_status = "SUCCESS"
-        else:
-            self.lifecycle.overall_status = "PARTIAL_CLEANUP"
+        # Only set overall_status if not already a failure state
+        failure_states = {"FAILED", "EVIDENCE_FAILED"}
+        if self.lifecycle.overall_status not in failure_states:
+            if self.lifecycle.process_exit_verified and self.lifecycle.port_release_verified:
+                self.lifecycle.overall_status = "SUCCESS"
+            else:
+                self.lifecycle.overall_status = "PARTIAL_CLEANUP"
 
         self.state = RuntimeState.STOPPED
 
@@ -573,8 +601,14 @@ class LlamaCppRuntime:
 
         self.stop()
 
-        if self.evidence_dir:
-            await self.persist_evidence(metadata)
+        # Persist evidence if a run directory was created (evidence_paths has configuration)
+        if self.lifecycle.evidence_paths.get("configuration"):
+            try:
+                await self.persist_evidence(metadata)
+            except EvidencePersistenceError as e:
+                self.lifecycle.overall_status = "EVIDENCE_FAILED"
+                self.lifecycle.failure_reason = str(e)
+                # Runtime lifecycle itself succeeded, but evidence persistence failed
 
         return self.lifecycle
 
@@ -585,8 +619,15 @@ class LlamaCppRuntime:
         self.lifecycle.failure_reason = str(error)
         self.stop()
 
-        if self.evidence_dir:
-            await self.persist_evidence({})
+        # Persist evidence if a run directory was created
+        if self.lifecycle.evidence_paths.get("configuration"):
+            try:
+                await self.persist_evidence({})
+            except EvidencePersistenceError as e:
+                # Evidence persistence also failed - record but don't overwrite original failure
+                if not self.lifecycle.failure_reason:
+                    self.lifecycle.failure_reason = str(e)
+                self.lifecycle.overall_status = "EVIDENCE_FAILED"
 
         return self.lifecycle
 
@@ -594,30 +635,70 @@ class LlamaCppRuntime:
         """Execute complete lifecycle: start, wait ready, collect metadata, stop."""
         try:
             return await self._execute_lifecycle(hold_seconds)
+        except asyncio.CancelledError:
+            # Controller interrupted (SIGINT) - treat as failure but persist evidence
+            self.lifecycle.final_state = RuntimeState.FAILED
+            self.lifecycle.overall_status = "FAILED"
+            self.lifecycle.failure_reason = "Controller interrupted (cancelled)"
+            self.stop()
+
+            # Persist evidence if a run directory was created
+            if self.lifecycle.evidence_paths.get("configuration"):
+                try:
+                    await self.persist_evidence({})
+                except EvidencePersistenceError as e:
+                    if not self.lifecycle.failure_reason:
+                        self.lifecycle.failure_reason = str(e)
+                    self.lifecycle.overall_status = "EVIDENCE_FAILED"
+
+            # Re-raise to preserve cancellation semantics
+            raise
+        except KeyboardInterrupt:
+            # Direct keyboard interrupt - treat as failure but persist evidence
+            self.lifecycle.final_state = RuntimeState.FAILED
+            self.lifecycle.overall_status = "FAILED"
+            self.lifecycle.failure_reason = "Keyboard interrupt"
+            self.stop()
+
+            # Persist evidence if a run directory was created
+            if self.lifecycle.evidence_paths.get("configuration"):
+                try:
+                    await self.persist_evidence({})
+                except EvidencePersistenceError as e:
+                    if not self.lifecycle.failure_reason:
+                        self.lifecycle.failure_reason = str(e)
+                    self.lifecycle.overall_status = "EVIDENCE_FAILED"
+
+            # Re-raise
+            raise
         except Exception as e:
             return await self._handle_lifecycle_failure(e)
 
     async def persist_evidence(self, metadata: dict[str, Any]) -> None:
         """Persist lifecycle evidence to disk."""
-        if not self.evidence_dir:
-            return
-
         run_dir = Path(self.lifecycle.evidence_paths.get("configuration", "")).parent
         if not run_dir.exists():
             return
 
+        try:
+            self._write_evidence_files(run_dir, metadata)
+        except Exception as e:
+            raise EvidencePersistenceError(e, run_dir) from e
+
+    def _write_evidence_files(self, run_dir: Path, metadata: dict[str, Any]) -> None:
+        """Write evidence files to run directory."""
+        # Pre-populate evidence paths so lifecycle.json includes all 7 mandatory files
         lifecycle_path = run_dir / "lifecycle.json"
-        lifecycle_path.write_text(json.dumps(self.lifecycle.to_dict(), indent=2))
-
         metadata_path = run_dir / "metadata.json"
-        metadata_path.write_text(json.dumps(metadata, indent=2))
-
         report_path = run_dir / "report.md"
-        report_path.write_text(self.generate_report())
 
         self.lifecycle.evidence_paths["lifecycle"] = str(lifecycle_path)
         self.lifecycle.evidence_paths["metadata"] = str(metadata_path)
         self.lifecycle.evidence_paths["report"] = str(report_path)
+
+        lifecycle_path.write_text(json.dumps(self.lifecycle.to_dict(), indent=2))
+        metadata_path.write_text(json.dumps(metadata, indent=2))
+        report_path.write_text(self.generate_report())
 
     def generate_report(self) -> str:
         """Generate human-readable lifecycle report."""
