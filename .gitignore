@@ -47,7 +47,7 @@ site/
 .env.*.local
 
 # Benchmark results and logs
-results/
+/results/
 benchmarks/
 *.log
 llama-server.log

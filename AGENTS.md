@@ -12,7 +12,7 @@ Local-first benchmarking toolkit for evaluating and optimizing local LLM inferen
 - **Configuration**: Pydantic v2, YAML
 - **Runtime communication**: HTTPX to llama.cpp server
 - **Monitoring**: psutil, NVML (future)
-- **Storage**: SQLite (future)
+- **Storage**: SQLite (results database)
 - **Documentation**: MkDocs Material
 
 ## Feature Documentation
@@ -183,8 +183,8 @@ Each task (BENCH-XXX) has:
 - Documentation
 - Operator validation gate
 
-**Current task**: BENCH-004 (Configuration Matrix) — **HUMAN_VALIDATION_PENDING**
-**Next task**: BENCH-005 (Results and Reporting) — **requires explicit authorization**
+**Current task**: BENCH-005 (Results and Reporting) — **ACCEPTED**
+**Next task**: BENCH-006 (Context Benchmark) — **requires explicit authorization**
 
 ## Human Validation Gates
 
@@ -252,9 +252,9 @@ Future agents should consult existing feature documentation before broad reposit
 - Fabricating missing measurements
 - Claiming physical validation on untested platforms
 
-## Current Implementation Status (BENCH-004)
+## Current Implementation Status (BENCH-005)
 
-### Implemented (BENCH-000 through BENCH-004)
+### Implemented (BENCH-000 through BENCH-005)
 - Python package with uv, src layout, version 0.1.0
 - CLI: `--help`, `--version`, `doctor` (human + JSON)
 - Environment detection: Python, OS, CPU, llama-server, nvidia-smi, powermetrics
@@ -284,13 +284,24 @@ Future agents should consult existing feature documentation before broad reposit
   explicit retry, execution limits, matrix evidence
 - **CLI commands**: `matrix validate`, `matrix plan`, `matrix run`,
   `matrix resume`, `matrix status`
-- **245 automated tests** covering all scenarios
+- **Results and reporting subsystem** (BENCH-005): standalone stdlib-only
+  `results/` package, versioned SQLite schema, runtime/benchmark/matrix
+  evidence import with null preservation, idempotent re-import, path-independent
+  source identity, historical metric reconciliation with per-metric provenance,
+  dry-run import, query (list/show), comparison (COMPARABLE/NOT_COMPARABLE),
+  JSON/CSV/Markdown export, offline SVG charts, standalone HTML/Markdown
+  reports, database reconstruction
+- **CLI commands**: `results init`, `results import`, `results list`,
+  `results show`, `results compare`, `results export`, `results report`,
+  `results chart`
+- **397 automated tests** covering all scenarios
 - **Feature documentation**: runtime-configuration.md, runtime-lifecycle.md,
-  performance-benchmark.md, configuration-matrix.md
-- **Task documentation**: BENCH-000.md, BENCH-001.md, BENCH-002.md, BENCH-004.md
+  performance-benchmark.md, configuration-matrix.md, results-and-reporting.md,
+  results-database.md
+- **Task documentation**: BENCH-000.md, BENCH-001.md, BENCH-002.md,
+  BENCH-004.md, BENCH-005.md
 
 ### Not Implemented (Future Tasks)
-- Results storage and reporting (BENCH-005)
 - Context benchmark (BENCH-006)
 - Code quality benchmark (BENCH-007)
 - Agent benchmark (BENCH-008)

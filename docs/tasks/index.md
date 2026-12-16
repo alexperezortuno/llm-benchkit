@@ -6,12 +6,12 @@ This directory contains detailed specifications for each development task.
 
 | Task ID | Title | Status | Specification |
 |---------|-------|--------|---------------|
-| BENCH-000 | Project Initialization | ✅ Complete | [BENCH-000.md](BENCH-000.md) |
-| BENCH-001 | Runtime Lifecycle | ✅ Complete | [BENCH-001.md](BENCH-001.md) |
-| BENCH-002 | Performance Benchmark | ✅ Complete | [BENCH-002.md](BENCH-002.md) |
+| BENCH-000 | Project Initialization | ✅ ACCEPTED | [BENCH-000.md](BENCH-000.md) |
+| BENCH-001 | Runtime Lifecycle | ✅ ACCEPTED | [BENCH-001.md](BENCH-001.md) |
+| BENCH-002 | Performance Benchmark | ✅ ACCEPTED_WITH_DOCUMENTED_LIMITATIONS | [BENCH-002.md](BENCH-002.md) |
 | BENCH-003 | Hardware Monitoring | ⚠️ CLOSED_WITH_LIMITATIONS | — |
-| BENCH-004 | Configuration Matrix | ✅ Complete | [BENCH-004.md](BENCH-004.md) |
-| BENCH-005 | Results and Reporting | 🔄 Planned | — |
+| BENCH-004 | Configuration Matrix | ✅ ACCEPTED | [BENCH-004.md](BENCH-004.md) |
+| BENCH-005 | Results and Reporting | ✅ ACCEPTED | [BENCH-005.md](BENCH-005.md) |
 | BENCH-006 | Context Benchmark | 🔄 Planned | — |
 | BENCH-007 | Code Quality Benchmark | 🔄 Planned | — |
 | BENCH-008 | Agent Benchmark | 🔄 Planned | — |
@@ -34,6 +34,10 @@ Each task specification follows this structure:
 9. **Related Files** — Implementation and doc references
 
 ## MVP Tasks (BENCH-000 through BENCH-005)
+
+**MVP Status**: MVP_CLOSED_WITH_DOCUMENTED_LIMITATIONS — 6/6 MVP phases closed.
+BENCH-002 is accepted with documented limitations; BENCH-003 is closed with
+limitations and is not accepted or recovered.
 
 The minimum viable product consists of the first 6 tasks:
 

@@ -136,6 +136,65 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Final acceptance report added at
   `tests/evidence/BENCH-004/final-acceptance-report.md`.
 
+### Added (BENCH-005: Results and Reporting)
+- Standalone `src/llm_benchkit/results/` package using only the Python
+  standard library (`sqlite3`, `json`, `csv`, `hashlib`, `datetime`, `pathlib`)
+- Versioned SQLite schema (version 1) with idempotent initialization and
+  rejection of newer schemas
+- Import of runtime, benchmark and matrix evidence, including benchmark
+  samples and matrix attempts, with per-file provenance in
+  `evidence_references`
+- Null preservation: missing metrics are stored as `NULL`, never coerced to
+  zero
+- Idempotent re-import and path-independent source identity
+- Historical matrix metric reconciliation from benchmark `statistics.json`
+  with per-metric `metrics_provenance` (`matrix` vs `benchmark`)
+- Dry-run import that never creates the database
+- Query (list/show) with parameterized filters, sort allowlist and pagination
+- Comparison with COMPARABLE / COMPARABLE_WITH_WARNINGS /
+  NOT_COMPARABLE / INSUFFICIENT_EVIDENCE classification and per-metric deltas
+- JSON / CSV / Markdown export
+- Offline SVG charts
+- Standalone HTML and Markdown reports
+- Database reconstruction from migrations
+- CLI commands: `results init`, `results import`, `results list`,
+  `results show`, `results compare`, `results export`, `results report`,
+  `results chart`
+- 49 new automated tests (models, database, query, repository, importer,
+  comparison, exporters, charts, reporting, CLI)
+- Feature documentation: docs/features/results-and-reporting.md,
+  docs/features/results-database.md
+- Task documentation: docs/tasks/BENCH-005.md
+- Physical evidence import validation: 53 entities (27 runtime, 24 benchmark,
+  2 matrix, 4 configs, 4 attempts, 78 samples, 289 evidence references)
+
+### Fixed (BENCH-005.FIX)
+- **FIX-01 (AC-38)**: One shared output protection mechanism
+  (`results/output.py` `resolve_output_target`) wired into `results export`,
+  `results report` and `results chart`. It protects the active database and
+  its `-wal`/`-shm`/`-journal` sidecars, original evidence files and
+  directories, and symlink/hard-link aliases; `--overwrite` authorizes only
+  replacing an existing ordinary output.
+- **FIX-02 (AC-34)**: Centralized CSV cell serialization neutralizes textual
+  cells beginning with `=`, `+`, `-`, `@` or control characters (including
+  those concealed by leading whitespace); numeric and negative metrics are
+  written verbatim.
+- **FIX-03 (AC-35)**: `_build_report_data` now gathers `evidence_references`
+  and a per-matrix metric provenance summary; Markdown and HTML reports render
+  "Evidence References" and "Metric Provenance" sections with escaped text.
+- Twelve previously `NOT_VERIFIED` criteria (AC-05, AC-09, AC-10, AC-12,
+  AC-13, AC-14, AC-15, AC-20, AC-21, AC-26, AC-28, AC-39) are now verified by
+  83 focused regression tests in `tests/test_results_fixes.py`.
+- Automated test count increased from 314 to 397.
+
+### Changed (BENCH-005.CLOSE)
+- Operator validation (12 steps, no physical execution) passed 2026-12-16;
+  AC-44 moved from HUMAN_VALIDATION_PENDING to PASS.
+- All 45 BENCH-005 acceptance criteria now PASS; BENCH-005 recorded as
+  ACCEPTED across the roadmap, task index and task documentation.
+- MVP recorded as MVP_CLOSED_WITH_DOCUMENTED_LIMITATIONS: BENCH-002 accepted
+  with documented limitations and BENCH-003 closed with limitations.
+
 ## [0.1.0] - 2024-12-14
 
 ### Added
