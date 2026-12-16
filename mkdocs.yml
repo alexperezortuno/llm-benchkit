@@ -37,7 +37,7 @@ nav:
     - Runtime Configuration: "features/runtime-configuration.md"
     - Runtime Lifecycle: "features/runtime-lifecycle.md"
     - Performance Benchmark: "features/performance-benchmark.md"
-    - Hardware Monitoring: "features/hardware-monitoring.md"
+    - Configuration Matrix: "features/configuration-matrix.md"
   - Development:
     - Agent Workflow: "development/agent-workflow.md"
     - Testing: "development/testing.md"
@@ -46,7 +46,7 @@ nav:
     - BENCH-000: "tasks/BENCH-000.md"
     - BENCH-001: "tasks/BENCH-001.md"
     - BENCH-002: "tasks/BENCH-002.md"
-    - BENCH-003: "tasks/BENCH-003.md"
+    - BENCH-004: "tasks/BENCH-004.md"
 
 markdown_extensions:
   - admonition

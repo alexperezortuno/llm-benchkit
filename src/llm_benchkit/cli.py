@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Annotated
 
 import typer
+import yaml
 from rich.console import Console
 from rich.table import Table
 
@@ -22,7 +23,14 @@ from llm_benchkit.benchmark import (
     apply_mode_defaults,
     create_benchmark_plan,
 )
-from llm_benchkit.config import load_config
+from llm_benchkit.config import load_config, load_matrix_config
+from llm_benchkit.matrix import (
+    ExecutionState,
+    MatrixPlan,
+    MatrixPlanner,
+    MatrixRunner,
+    MatrixState,
+)
 from llm_benchkit.monitoring import MonitoringConfig, detect_capabilities
 from llm_benchkit.runtime import LlamaCppRuntime
 
@@ -89,6 +97,13 @@ benchmark_app = typer.Typer(
     no_args_is_help=True,
 )
 app.add_typer(benchmark_app, name="benchmark")
+
+matrix_app = typer.Typer(
+    name="matrix",
+    help="Configuration matrix execution engine",
+    no_args_is_help=True,
+)
+app.add_typer(matrix_app, name="matrix")
 
 
 def check_binary(name: str, path: str | None = None) -> dict:
@@ -289,6 +304,11 @@ def hardware_inspect(
         typer.echo(json.dumps(caps.to_dict(), indent=2))
         return
 
+    _print_hardware_capabilities(caps)
+
+
+def _print_hardware_capabilities(caps) -> None:
+    """Print the hardware capability report in human-readable form."""
     # Human-readable output
     console.rule("[bold]Hardware Capabilities[/bold]")
 
@@ -930,8 +950,17 @@ def benchmark_plan(  # ruff: ignore[too-many-parameters, too-many-positional-par
     """Display benchmark execution plan without starting runtime."""
     try:
         _execute_benchmark_plan(
-            config, suite, mode, repetitions, warmup, max_tokens, fingerprint,
-            monitor, monitor_interval_ms, monitor_strict, json_output
+            config,
+            suite,
+            mode,
+            repetitions,
+            warmup,
+            max_tokens,
+            fingerprint,
+            monitor,
+            monitor_interval_ms,
+            monitor_strict,
+            json_output,
         )
     except Exception as e:
         if json_output:
@@ -968,7 +997,9 @@ def _execute_benchmark_plan(  # ruff: ignore[too-many-parameters, too-many-posit
     effective_config = apply_mode_defaults(bench_config, cli_overrides)
 
     # Apply monitoring CLI overrides
-    monitoring_cli_overrides = _build_monitoring_cli_overrides(monitor, monitor_interval_ms, monitor_strict)
+    monitoring_cli_overrides = _build_monitoring_cli_overrides(
+        monitor, monitor_interval_ms, monitor_strict
+    )
     if monitoring_cli_overrides:
         # Merge with existing monitoring config
         existing_monitoring = base_config.monitoring.model_dump() if base_config.monitoring else {}
@@ -1208,8 +1239,17 @@ def benchmark_run(  # ruff: ignore[too-many-parameters, too-many-positional-para
     """Execute complete benchmark lifecycle."""
     try:
         _execute_benchmark_run(
-            config, suite, mode, repetitions, warmup, max_tokens, fingerprint,
-            monitor, monitor_interval_ms, monitor_strict, json_output
+            config,
+            suite,
+            mode,
+            repetitions,
+            warmup,
+            max_tokens,
+            fingerprint,
+            monitor,
+            monitor_interval_ms,
+            monitor_strict,
+            json_output,
         )
     except asyncio.CancelledError:
         if json_output:
@@ -1265,7 +1305,9 @@ def _execute_benchmark_run(  # ruff: ignore[too-many-parameters, too-many-positi
     effective_config = apply_mode_defaults(bench_config, cli_overrides)
 
     # Apply monitoring CLI overrides
-    monitoring_cli_overrides = _build_monitoring_cli_overrides(monitor, monitor_interval_ms, monitor_strict)
+    monitoring_cli_overrides = _build_monitoring_cli_overrides(
+        monitor, monitor_interval_ms, monitor_strict
+    )
     if monitoring_cli_overrides:
         existing_monitoring = base_config.monitoring.model_dump() if base_config.monitoring else {}
         merged = {**existing_monitoring, **monitoring_cli_overrides}
@@ -1293,6 +1335,438 @@ def _execute_benchmark_run(  # ruff: ignore[too-many-parameters, too-many-positi
 
     if not _print_benchmark_result(result):
         raise typer.Exit(1)
+
+
+# Matrix commands
+@matrix_app.command("validate")
+def matrix_validate(
+    config: Annotated[
+        Path,
+        typer.Option(
+            "--config",
+            "-c",
+            help="Path to configuration YAML file containing a matrix section",
+            exists=True,
+            readable=True,
+        ),
+    ],
+    json_output: Annotated[
+        bool,
+        typer.Option("--json", help="Output machine-readable JSON"),
+    ] = False,
+) -> None:
+    """Validate matrix configuration."""
+    try:
+        baseline_cfg, matrix_config = load_matrix_config(config)
+
+        result = {
+            "valid": True,
+            "name": matrix_config.name,
+            "strategy": matrix_config.strategy.value,
+            "total_params": len(matrix_config.parameters.defined_dimensions()),
+            "total_exclusions": len(matrix_config.exclude),
+            "total_inclusions": len(matrix_config.include),
+            "baseline_model": baseline_cfg.model.name,
+            "execution": {
+                "max_combinations": matrix_config.execution.max_combinations,
+                "continue_on_failure": matrix_config.execution.continue_on_failure,
+                "cooldown_seconds": matrix_config.execution.cooldown_seconds,
+                "resume": matrix_config.execution.resume,
+            },
+        }
+
+    except Exception as e:
+        result = {"valid": False, "error": str(e), "error_type": type(e).__name__}
+
+    if json_output:
+        typer.echo(json.dumps(result, indent=2))
+        if not result["valid"]:
+            raise typer.Exit(1)
+        return
+
+    if result["valid"]:
+        console.print("[green]✓ Matrix configuration is valid[/green]")
+        console.print(f"  Name: {result['name']}")
+        console.print(f"  Strategy: {result['strategy']}")
+        console.print(f"  Parameters: {result['total_params']}")
+        console.print(f"  Exclusions: {result['total_exclusions']}")
+        console.print(f"  Inclusions: {result['total_inclusions']}")
+        console.print(f"  Max combinations: {result['execution']['max_combinations']}")
+        console.print(f"  Continue on failure: {result['execution']['continue_on_failure']}")
+        console.print(f"  Cooldown seconds: {result['execution']['cooldown_seconds']}")
+        console.print(f"  Resume enabled: {result['execution']['resume']}")
+        return
+
+    console.print("[red]✗ Matrix configuration invalid[/red]")
+    console.print(f"  Error: {result['error']}")
+    raise typer.Exit(1)
+
+
+@matrix_app.command("plan")
+def matrix_plan(
+    config: Annotated[
+        Path,
+        typer.Option(
+            "--config",
+            "-c",
+            help="Path to configuration YAML file containing a matrix section",
+            exists=True,
+            readable=True,
+        ),
+    ],
+    json_output: Annotated[
+        bool,
+        typer.Option("--json", help="Output machine-readable JSON"),
+    ] = False,
+) -> None:
+    """Display matrix execution plan without starting execution."""
+    try:
+        baseline_cfg, matrix_config = load_matrix_config(config)
+        planner = MatrixPlanner(matrix_config, baseline_cfg)
+        plan = planner.plan()
+        result = planner.summary(plan)
+        result["valid"] = True
+    except Exception as e:
+        result = {"valid": False, "error": str(e), "error_type": type(e).__name__}
+
+    if json_output:
+        typer.echo(json.dumps(result, indent=2))
+        if not result.get("valid"):
+            raise typer.Exit(1)
+        return
+
+    if not result.get("valid"):
+        console.print("[red]✗ Failed to generate plan[/red]")
+        console.print(f"  Error: {result.get('error', 'Unknown error')}")
+        raise typer.Exit(1)
+
+    counts = result["counts"]
+    console.rule("[bold]Matrix Execution Plan[/bold]")
+    console.print(f"Matrix: {result['matrix_name']}")
+    console.print(f"Strategy: {result['strategy']}")
+    console.print(f"Baseline fingerprint: {result['baseline_fingerprint']}")
+    console.print(f"Definition fingerprint: {result['definition_fingerprint']}")
+    console.print()
+    console.print("[cyan]Counts[/cyan]")
+    console.print(f"  Total generated: {counts['total_generated']}")
+    console.print(f"  Excluded: {counts['excluded']}")
+    console.print(f"  Duplicates removed: {counts['duplicate']}")
+    console.print(f"  Invalid: {counts['invalid']}")
+    console.print(f"  Executable: {counts['executable']}")
+    console.print()
+
+    table = Table(show_header=True, box=None, padding=(0, 2))
+    table.add_column("#", style="cyan")
+    table.add_column("Configuration ID", style="dim")
+    table.add_column("Overrides")
+    for entry in result["configurations"]:
+        overrides = ", ".join(f"{k}={v}" for k, v in entry["overrides"].items()) or "-"
+        table.add_row(str(entry["index"] + 1), entry["id"]["hash"][:12], overrides)
+    console.print(table)
+
+
+def _load_matrix_inputs(config: Path) -> tuple:
+    """Load the baseline configuration, matrix definition and benchmark config."""
+    baseline_cfg, matrix_config = load_matrix_config(config)
+
+    bench_data = yaml.safe_load(config.read_text(encoding="utf-8")) or {}
+    bench_config = BenchmarkConfig(**(bench_data.get("benchmark") or {}))
+    effective_bench_config = apply_mode_defaults(bench_config, {})
+
+    return baseline_cfg, matrix_config, effective_bench_config
+
+
+def _execute_matrix_run(
+    config: Path,
+    limit: int | None,
+    json_output: bool,
+    resume_run_id: str | None = None,
+    retry_failed: bool = False,
+) -> int:
+    """Execute or resume a matrix run."""
+
+    async def run_matrix() -> int:
+        try:
+            baseline_cfg, matrix_config, effective_bench_config = _load_matrix_inputs(config)
+            planner = MatrixPlanner(matrix_config, baseline_cfg)
+            plan = planner.plan(run_id=resume_run_id or "")
+
+            runner = MatrixRunner(
+                config=baseline_cfg,
+                benchmark_config=effective_bench_config,
+                plan=plan,
+                evidence_dir=Path(baseline_cfg.output.directory),
+                planner=planner,
+            )
+
+            if resume_run_id:
+                run_result = await runner.resume(
+                    retry_failed=retry_failed,
+                    cooldown_seconds=matrix_config.execution.cooldown_seconds,
+                    limit=limit,
+                )
+            else:
+                run_result = await runner.run(
+                    continue_on_failure=matrix_config.execution.continue_on_failure,
+                    cooldown_seconds=matrix_config.execution.cooldown_seconds,
+                    limit=limit,
+                )
+
+            if json_output:
+                typer.echo(json.dumps(run_result.to_dict(), indent=2, default=str))
+            else:
+                _print_matrix_results(run_result)
+
+            return _matrix_exit_code(run_result)
+        except (KeyboardInterrupt, asyncio.CancelledError):
+            if json_output:
+                typer.echo(json.dumps({"matrix_state": MatrixState.INTERRUPTED.value}, indent=2))
+            else:
+                console.print("[yellow]⚠ Matrix execution interrupted[/yellow]")
+            return 130
+        except Exception as e:
+            if json_output:
+                typer.echo(
+                    json.dumps(
+                        {"valid": False, "error": str(e), "error_type": type(e).__name__},
+                        indent=2,
+                    )
+                )
+            else:
+                console.print("[red]✗ Matrix execution failed[/red]")
+                console.print(f"  Error: {e}")
+            return 1
+
+    return asyncio.run(run_matrix())
+
+
+def _matrix_exit_code(plan: MatrixPlan) -> int:
+    """Map matrix result to a process exit code.
+
+    0 success, 1 failure, 2 partial execution, 130 interruption.
+    """
+    states = [c.state for c in plan.configurations]
+    if any(s == ExecutionState.INTERRUPTED for s in states):
+        return 130
+    if any(s == ExecutionState.PENDING for s in states):
+        return 2
+    if all(s == ExecutionState.SUCCESS for s in states):
+        return 0
+    if any(s == ExecutionState.SUCCESS for s in states):
+        return 2
+    return 1
+
+
+@matrix_app.command("run")
+def matrix_run(
+    config: Annotated[
+        Path,
+        typer.Option(
+            "--config",
+            "-c",
+            help="Path to configuration YAML file containing a matrix section",
+            exists=True,
+            readable=True,
+        ),
+    ],
+    limit: Annotated[
+        int | None,
+        typer.Option(
+            "--limit",
+            help="Maximum number of configurations to execute",
+            min=1,
+        ),
+    ] = None,
+    json_output: Annotated[
+        bool,
+        typer.Option("--json", help="Output machine-readable JSON"),
+    ] = False,
+) -> None:
+    """Execute matrix configurations sequentially."""
+    raise typer.Exit(_execute_matrix_run(config, limit, json_output))
+
+
+@matrix_app.command("resume")
+def matrix_resume(
+    run_id: Annotated[
+        str,
+        typer.Option("--run-id", help="Matrix run ID to resume"),
+    ],
+    config: Annotated[
+        Path | None,
+        typer.Option(
+            "--config",
+            "-c",
+            help="Path to the original configuration YAML file",
+            exists=True,
+            readable=True,
+        ),
+    ] = None,
+    retry_failed: Annotated[
+        bool,
+        typer.Option("--retry-failed", help="Retry previously failed configurations"),
+    ] = False,
+    limit: Annotated[
+        int | None,
+        typer.Option(
+            "--limit",
+            help="Maximum number of configurations to execute",
+            min=1,
+        ),
+    ] = None,
+    json_output: Annotated[
+        bool,
+        typer.Option("--json", help="Output machine-readable JSON"),
+    ] = False,
+) -> None:
+    """Resume an interrupted matrix run from its checkpoint."""
+    if config is None:
+        console.print("[red]✗ --config is required to resume a matrix run[/red]")
+        raise typer.Exit(1)
+
+    raise typer.Exit(
+        _execute_matrix_run(
+            config,
+            limit,
+            json_output,
+            resume_run_id=run_id,
+            retry_failed=retry_failed,
+        )
+    )
+
+
+@matrix_app.command("status")
+def matrix_status(
+    run_id: Annotated[
+        str,
+        typer.Option("--run-id", help="Matrix run ID"),
+    ],
+    results_dir: Annotated[
+        Path,
+        typer.Option(
+            "--results-dir",
+            help="Results directory containing the matrix run",
+            exists=True,
+            readable=True,
+        ),
+    ] = Path("./results"),
+    json_output: Annotated[
+        bool,
+        typer.Option("--json", help="Output machine-readable JSON"),
+    ] = False,
+) -> None:
+    """Display matrix execution status from the persisted checkpoint."""
+    checkpoint_file = Path(results_dir) / "matrices" / run_id / "checkpoint.json"
+
+    if not checkpoint_file.exists():
+        message = f"No checkpoint found for matrix run '{run_id}'"
+        if json_output:
+            typer.echo(json.dumps({"valid": False, "error": message}, indent=2))
+        else:
+            console.print(f"[red]✗ {message}[/red]")
+        raise typer.Exit(1)
+
+    try:
+        data = json.loads(checkpoint_file.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        message = f"Checkpoint for matrix run '{run_id}' is corrupted: {exc}"
+        if json_output:
+            typer.echo(json.dumps({"valid": False, "error": message}, indent=2))
+        else:
+            console.print(f"[red]✗ {message}[/red]")
+        raise typer.Exit(1) from None
+
+    if json_output:
+        typer.echo(json.dumps(data, indent=2))
+        return
+
+    state = data.get("matrix_state", "UNKNOWN")
+    console.rule("[bold]Matrix Status[/bold]")
+    console.print(f"Run ID: {data.get('matrix_run_id', run_id)}")
+    console.print(f"Matrix: {data.get('matrix_name', 'unknown')}")
+    console.print(f"State: {state}")
+    console.print(f"Updated: {data.get('updated_at', 'unknown')}")
+
+    states = data.get("configuration_states") or {}
+    counts: dict[str, int] = {}
+    for value in states.values():
+        counts[value] = counts.get(value, 0) + 1
+    console.print()
+    console.print("[cyan]Configurations[/cyan]")
+    for name in sorted(counts):
+        console.print(f"  {name}: {counts[name]}")
+
+    attempts = data.get("attempts") or {}
+    total_attempts = sum(len(entries) for entries in attempts.values())
+    console.print(f"  Recorded attempts: {total_attempts}")
+
+    console.print()
+    console.print(f"Checkpoint: {checkpoint_file}")
+
+
+def _print_matrix_results(plan: MatrixPlan) -> None:
+    """Print matrix execution results."""
+    console.rule("[bold]Matrix Execution Results[/bold]")
+    console.print(f"Run ID: {plan.matrix_run_id}")
+    console.print(f"Name: {plan.matrix_name}")
+    console.print(f"Strategy: {plan.strategy}")
+    console.print()
+
+    counts = {
+        "total_generated": plan.total_generated,
+        "total": plan.total,
+        "excluded": plan.excluded,
+        "duplicate": plan.duplicate,
+        "invalid": plan.invalid,
+        "executable": plan.executable,
+    }
+    console.print("[cyan]Counts[/cyan]")
+    for key, value in counts.items():
+        console.print(f"  {key.replace('_', ' ').capitalize()}: {value}")
+    console.print()
+
+    table = Table(show_header=True, box=None, padding=(0, 2))
+    table.add_column("#", style="cyan")
+    table.add_column("Configuration ID", style="dim")
+    table.add_column("State")
+    table.add_column("Attempts", justify="right")
+    table.add_column("Decode t/s", justify="right")
+    table.add_column("Prefill t/s", justify="right")
+    table.add_column("TTFT ms", justify="right")
+    table.add_column("Benchmark Run")
+
+    for configuration in plan.configurations:
+        decode = (
+            f"{configuration.generation_throughput:.2f}"
+            if configuration.generation_throughput is not None
+            else "n/a"
+        )
+        prefill = (
+            f"{configuration.prompt_throughput:.2f}"
+            if configuration.prompt_throughput is not None
+            else "n/a"
+        )
+        ttft = f"{configuration.ttft_ms:.2f}" if configuration.ttft_ms is not None else "n/a"
+        table.add_row(
+            str(configuration.index + 1),
+            configuration.id.short(),
+            configuration.state.value,
+            str(configuration.attempt),
+            decode,
+            prefill,
+            ttft,
+            configuration.benchmark_run_id or "n/a",
+        )
+    console.print(table)
+
+    failures = [c for c in plan.configurations if c.state == ExecutionState.FAILED]
+    if failures:
+        console.print()
+        console.print("[red]Failures[/red]")
+        for configuration in failures:
+            console.print(
+                f"  ✗ {configuration.id.short()}: {configuration.error or 'unknown error'}"
+            )
 
 
 if __name__ == "__main__":
