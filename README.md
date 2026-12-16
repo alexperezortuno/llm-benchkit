@@ -24,6 +24,7 @@ Determine which runtime configuration provides the best balance between:
 - **Explicit configuration** — All parameters declared, no hidden defaults
 - **Sequential execution** — One configuration at a time by default
 - **Auditable evidence** — Raw measurements preserved, failed configurations never silently discarded
+- **Queryable results** — SQLite-backed results store with offline comparison, export, charts and reports
 
 ## Installation
 
@@ -66,6 +67,14 @@ uv run llm-benchkit doctor --json
 | `matrix run` | Execute matrix configurations sequentially |
 | `matrix resume` | Resume an interrupted matrix run from its checkpoint |
 | `matrix status` | Show the persisted checkpoint state of a matrix run |
+| `results init` | Initialize the SQLite results database |
+| `results import` | Import runtime, benchmark and matrix evidence into the database |
+| `results list` | List normalized records of a kind |
+| `results show` | Show a single normalized record |
+| `results compare` | Compare two records and classify comparability |
+| `results export` | Export query results to JSON, CSV or Markdown |
+| `results report` | Generate a standalone HTML or Markdown report |
+| `results chart` | Generate an offline SVG chart |
 | `--version` | Show version and exit |
 | `--help` | Show help message |
 
@@ -177,6 +186,35 @@ execution, `130` interruption. See
 [Configuration Matrix](docs/features/configuration-matrix.md) for the full
 schema, filtering semantics, state machine and resume behavior.
 
+## Results and Reporting Quick Start
+
+Import the evidence produced by earlier tasks into a queryable SQLite database
+and compare, export or report on it — no runtime or model is started.
+
+```bash
+# Preview what an import would do (never creates the database)
+uv run llm-benchkit results import --source results --dry-run --json
+
+# Initialize and import
+uv run llm-benchkit results init --db results/benchkit.sqlite3
+uv run llm-benchkit results import --source results --db results/benchkit.sqlite3
+
+# List benchmark runs
+uv run llm-benchkit results list benchmark --db results/benchkit.sqlite3
+
+# Compare two benchmark runs
+uv run llm-benchkit results compare --left 967e005a --right 6a960a91 --kind benchmark --json
+
+# Export and report
+uv run llm-benchkit results export benchmark --format csv --db results/benchkit.sqlite3
+uv run llm-benchkit results chart --metric generation_throughput -o chart.svg
+uv run llm-benchkit results report --format html -o report.html
+```
+
+See [Results and Reporting](docs/features/results-and-reporting.md) and
+[Results Database](docs/features/results-database.md) for the full command
+surface, schema and reconciliation semantics.
+
 ## Documentation
 
 Build and serve documentation locally:
@@ -206,9 +244,17 @@ MIT License — see [LICENSE](LICENSE) for details.
 
 ## Project Status
 
-Early alpha. BENCH-000 through BENCH-004 are complete and operator-validated
-(runtime lifecycle, performance benchmark, hardware capability detection, and
-the configuration matrix). See [Roadmap](docs/roadmap.md) for planned tasks.
+MVP closed with documented limitations (MVP_CLOSED_WITH_DOCUMENTED_LIMITATIONS).
+All six MVP phases (BENCH-000 through BENCH-005) are closed:
+
+- BENCH-000 Project Initialization — ACCEPTED
+- BENCH-001 Runtime Lifecycle — ACCEPTED
+- BENCH-002 Performance Benchmark — ACCEPTED_WITH_DOCUMENTED_LIMITATIONS
+- BENCH-003 Hardware Monitoring — CLOSED_WITH_LIMITATIONS
+- BENCH-004 Configuration Matrix — ACCEPTED
+- BENCH-005 Results and Reporting — ACCEPTED
+
+BENCH-006 through BENCH-011 are pending. See [Roadmap](docs/roadmap.md).
 
 ## Contributing
 

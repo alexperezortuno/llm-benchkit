@@ -6,12 +6,12 @@ This document outlines the planned task sequence for llm-benchkit development.
 
 | Task ID | Title | Scope | MVP Phase |
 |---------|-------|-------|-----------|
-| BENCH-000 | Project Initialization | Project setup, CLI, documentation | ✅ Complete |
-| BENCH-001 | Runtime Lifecycle | Process management, health checks | ✅ Complete |
-| BENCH-002 | Performance Benchmark | TTFT, throughput, statistical aggregation | ✅ Complete |
+| BENCH-000 | Project Initialization | Project setup, CLI, documentation | ✅ ACCEPTED |
+| BENCH-001 | Runtime Lifecycle | Process management, health checks | ✅ ACCEPTED |
+| BENCH-002 | Performance Benchmark | TTFT, throughput, statistical aggregation | ✅ ACCEPTED_WITH_DOCUMENTED_LIMITATIONS |
 | BENCH-003 | Hardware Monitoring | psutil, NVML, powermetrics integration | ⚠️ CLOSED_WITH_LIMITATIONS |
-| BENCH-004 | Configuration Matrix | YAML-based parameter sweeps | ✅ Complete |
-| BENCH-005 | Results and Reporting | SQLite storage, export formats | Pending |
+| BENCH-004 | Configuration Matrix | YAML-based parameter sweeps | ✅ ACCEPTED |
+| BENCH-005 | Results and Reporting | SQLite storage, export formats | ✅ ACCEPTED |
 | BENCH-006 | Context Benchmark | Context capacity exercises | Pending |
 | BENCH-007 | Code Quality Benchmark | Compilation, tests, validation | Pending |
 | BENCH-008 | Agent Benchmark | Tool calling, RAG accuracy | Pending |
@@ -21,14 +21,17 @@ This document outlines the planned task sequence for llm-benchkit development.
 
 ## MVP Scope
 
+**MVP Status**: MVP_CLOSED_WITH_DOCUMENTED_LIMITATIONS — 6/6 MVP phases closed;
+5/12 overall phases accepted (BENCH-002 accepted with documented limitations).
+
 The minimum viable product consists of **BENCH-000 through BENCH-005**:
 
 1. ✅ **Project Initialization** — Foundation before any benchmarking
-2. **Runtime Lifecycle** — Process management for llama.cpp server
-3. **Performance Benchmark** — Core latency and throughput measurement
-4. **Hardware Monitoring** — Resource metrics during inference
-5. **Configuration Matrix** — Parameter sweep framework
-6. **Results and Reporting** — Persistent storage and CSV/Markdown export
+2. ✅ **Runtime Lifecycle** — Process management for llama.cpp server
+3. ✅ **Performance Benchmark** — Core latency and throughput measurement (accepted with documented limitations)
+4. ⚠️ **Hardware Monitoring** — Resource metrics during inference (closed with limitations)
+5. ✅ **Configuration Matrix** — Parameter sweep framework
+6. ✅ **Results and Reporting** — Persistent storage and CSV/Markdown export
 
 MVP provides:
 - Automated configuration execution
@@ -70,7 +73,7 @@ MVP provides:
 
 **Acceptance Criteria**: All 25 criteria satisfied (TEST-01 through TEST-25)
 
-### BENCH-002 (Performance Benchmark) — ✅ Complete
+### BENCH-002 (Performance Benchmark) — ✅ ACCEPTED_WITH_DOCUMENTED_LIMITATIONS
 
 **Completed Work**:
 - Native llama.cpp `/completion` endpoint with SSE streaming
@@ -89,6 +92,11 @@ MVP provides:
 **Acceptance Criteria**: All 15 criteria satisfied (AC-01 through AC-15)
 
 **Physical Validation**: CUDA — COMPLETE (fb29aa64, e98b60ba)
+
+**Documented Limitations**: single-suite support (only `performance`), no
+model download, no LARM integration, Linux-focused (POSIX signal cleanup), no
+GPU metrics. Accepted with these limitations documented in
+`docs/features/performance-benchmark.md`.
 
 ### BENCH-003 (Hardware Monitoring) — ⚠️ CLOSED_WITH_LIMITATIONS
 
@@ -141,23 +149,25 @@ exists.
 configurations SUCCESS (threads=4 and threads=8), cleanup verified, no
 residual runtime. See `tests/evidence/BENCH-004/final-acceptance-report.md`.
 
-### BENCH-005 (Results and Reporting)
+### BENCH-005 (Results and Reporting) — ✅ ACCEPTED
 
-**Planned Work**:
-- SQLite database for persistent results
-- Run metadata and fingerprinting
-- Raw measurements storage (per-request)
-- Export formats: JSON, CSV, Markdown
-- Comparison across runs
-- Command-line reporting options
-- Configurable output destinations
+**Completed Work**:
+- Standalone `src/llm_benchkit/results/` package (Python standard library only)
+- Versioned SQLite schema (version 1) with idempotent initialization
+- Import of runtime, benchmark and matrix evidence with null preservation
+- Idempotent re-import and path-independent source identity
+- Historical metric reconciliation with per-metric provenance
+- Query (list/show), comparison, JSON/CSV/Markdown export, offline SVG charts
+- Standalone HTML and Markdown reports, database reconstruction
+- CLI commands: `results init`, `results import`, `results list`, `results show`,
+  `results compare`, `results export`, `results report`, `results chart`
+- 397 automated tests (314 baseline + 83 fix regression tests)
 
-**Acceptance Criteria**:
-- Results persisted to database
-- Full metadata captured
-- Multiple export formats
-- Comparison algebra implemented
-- Failed runs retained
+**Acceptance Criteria**: All 45 criteria satisfied (AC-01 through AC-45),
+including AC-44 (operator validation).
+
+**Physical Validation**: Not required — the subsystem operates purely on
+pre-existing evidence files; no model loaded and no llama-server started.
 
 ### BENCH-006 (Context Benchmark)
 
@@ -257,6 +267,15 @@ residual runtime. See `tests/evidence/BENCH-004/final-acceptance-report.md`.
 | **M2: Automation** | BENCH-004, BENCH-005, BENCH-006 | MVP Phase |
 | **M3: Quality Metrics** | BENCH-007, BENCH-008, BENCH-009 | Advanced Features |
 | **M4: Production** | BENCH-010, BENCH-011 | Production Ready |
+
+## Roadmap Progress
+
+- MVP phases closed: 6/6 (BENCH-000 through BENCH-005).
+- Overall phases closed: 6/12 (BENCH-006 through BENCH-011 pending).
+- Overall phases accepted: 5/12 — BENCH-000, BENCH-001, BENCH-004 and
+  BENCH-005 accepted, plus BENCH-002 accepted with documented limitations.
+  BENCH-003 is closed with limitations and is not claimed as accepted or
+  recovered.
 
 ## Development Guidelines
 
