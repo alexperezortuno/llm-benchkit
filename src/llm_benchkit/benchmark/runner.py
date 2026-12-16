@@ -20,9 +20,33 @@ from llm_benchkit.benchmark.models import (
 )
 from llm_benchkit.benchmark.performance import ExecutionContext, PerformanceSuite
 from llm_benchkit.config import BenchkitConfig
-from llm_benchkit.monitoring import HardwareMonitor
-from llm_benchkit.monitoring.evidence import generate_monitoring_report, persist_monitoring_evidence
-from llm_benchkit.monitoring.models import TelemetryPhase
+
+# Hardware monitoring (BENCH-003) is optional. When the monitoring
+# implementation is unavailable, monitoring degrades to "not collected"
+# instead of failing the benchmark.
+try:
+    from llm_benchkit.monitoring.evidence import (
+        generate_monitoring_report,
+        persist_monitoring_evidence,
+    )
+    from llm_benchkit.monitoring.models import TelemetryPhase
+    from llm_benchkit.monitoring.monitor import HardwareMonitor
+
+    MONITORING_AVAILABLE = True
+except ImportError:  # pragma: no cover - depends on BENCH-003 availability
+    HardwareMonitor = None  # type: ignore[assignment,misc]
+    TelemetryPhase = None  # type: ignore[assignment,misc]
+    MONITORING_AVAILABLE = False
+
+    def generate_monitoring_report(*args, **kwargs):  # type: ignore[misc]
+        """Return an empty monitoring report when monitoring is unavailable."""
+        return ""
+
+    def persist_monitoring_evidence(*args, **kwargs):  # type: ignore[misc]
+        """Return no monitoring evidence paths when monitoring is unavailable."""
+        return {}
+
+
 from llm_benchkit.runtime import LifecycleResult, LlamaCppRuntime
 
 
@@ -68,7 +92,7 @@ class BenchmarkRunner:
         self.evidence.create_run_directory()
 
         # Initialize monitoring if enabled
-        if self.config.monitoring and self.config.monitoring.enabled:
+        if MONITORING_AVAILABLE and self.config.monitoring and self.config.monitoring.enabled:
             monitor_evidence_dir = self.evidence.run_dir / "monitoring"
             self.monitor = HardwareMonitor(
                 config=self.config.monitoring,
@@ -93,11 +117,11 @@ class BenchmarkRunner:
                 create_time = None
                 if self.runtime.lifecycle.start_timestamp:
                     from datetime import datetime
-                    create_time = datetime.fromisoformat(self.runtime.lifecycle.start_timestamp).timestamp()
-                await self.monitor.attach_runtime(
-                    self.runtime.lifecycle.pid or 0,
-                    create_time
-                )
+
+                    create_time = datetime.fromisoformat(
+                        self.runtime.lifecycle.start_timestamp
+                    ).timestamp()
+                await self.monitor.attach_runtime(self.runtime.lifecycle.pid or 0, create_time)
 
             # Phase 4: Validate context capacity
             await self._validate_context()
@@ -277,7 +301,9 @@ class BenchmarkRunner:
         self.result.measured_samples = await self.performance_suite.execute_measured(repetitions)
         for i, sample in enumerate(self.result.measured_samples):
             if self.monitor:
-                await self.monitor.set_phase(TelemetryPhase.MEASURED, repetition=i + 1, benchmark_sample_id=sample.sample_id)
+                await self.monitor.set_phase(
+                    TelemetryPhase.MEASURED, repetition=i + 1, benchmark_sample_id=sample.sample_id
+                )
             self._persist_sample(sample)
 
         # Aggregate statistics
@@ -375,7 +401,9 @@ class BenchmarkRunner:
         if self.monitor and monitoring_summary:
             report_path = self.evidence.run_dir / "monitoring" / "report.md"
             report_path.parent.mkdir(parents=True, exist_ok=True)
-            report_content = generate_monitoring_report(monitoring_summary, monitoring_evidence_paths)
+            report_content = generate_monitoring_report(
+                monitoring_summary, monitoring_evidence_paths
+            )
             report_path.write_text(report_content, encoding="utf-8")
 
     async def _handle_failure(self, error: Exception) -> None:
@@ -424,7 +452,7 @@ class BenchmarkRunner:
         """Stop runtime, persist runtime evidence, close client."""
         if self.runtime:
             try:
-                self._stop_runtime_and_persist_evidence()
+                await self._stop_runtime_and_persist_evidence()
             except Exception:
                 pass
 
@@ -434,12 +462,12 @@ class BenchmarkRunner:
             except Exception:
                 pass
 
-    def _stop_runtime_and_persist_evidence(self) -> None:
+    async def _stop_runtime_and_persist_evidence(self) -> None:
         """Stop runtime and persist its evidence."""
         self.runtime.stop()
         if self.runtime.lifecycle:
             try:
-                asyncio.run(self.runtime.persist_evidence({}))
+                await self.runtime.persist_evidence({})
             except Exception:
                 pass
             lc = self.runtime.lifecycle
