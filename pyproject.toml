@@ -97,6 +97,18 @@ preview = true
     "too-many-statements-in-try-clause",
     "too-many-statements",
 ]
+"src/llm_benchkit/results/**" = [
+    # Import and reporting orchestration sequences are long by design.
+    "too-many-statements",
+    "too-many-statements-in-try-clause",
+    "try-consider-else",
+    "too-many-parameters",
+    "too-many-positional-parameters",
+    "unused-self",
+    "too-many-locals",
+    "too-many-branches",
+    "too-many-public-methods",
+]
 
 [tool.ruff.format]
 quote-style = "double"
