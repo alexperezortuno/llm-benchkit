@@ -9,8 +9,8 @@ This document outlines the planned task sequence for llm-benchkit development.
 | BENCH-000 | Project Initialization | Project setup, CLI, documentation | ✅ Complete |
 | BENCH-001 | Runtime Lifecycle | Process management, health checks | ✅ Complete |
 | BENCH-002 | Performance Benchmark | TTFT, throughput, statistical aggregation | ✅ Complete |
-| BENCH-003 | Hardware Monitoring | psutil, NVML, powermetrics integration | ✅ Complete |
-| BENCH-004 | Configuration Matrix | YAML-based parameter sweeps | Pending |
+| BENCH-003 | Hardware Monitoring | psutil, NVML, powermetrics integration | ⚠️ CLOSED_WITH_LIMITATIONS |
+| BENCH-004 | Configuration Matrix | YAML-based parameter sweeps | ✅ Complete |
 | BENCH-005 | Results and Reporting | SQLite storage, export formats | Pending |
 | BENCH-006 | Context Benchmark | Context capacity exercises | Pending |
 | BENCH-007 | Code Quality Benchmark | Compilation, tests, validation | Pending |
@@ -90,40 +90,56 @@ MVP provides:
 
 **Physical Validation**: CUDA — COMPLETE (fb29aa64, e98b60ba)
 
-### BENCH-003 (Hardware Monitoring) — ✅ Complete
+### BENCH-003 (Hardware Monitoring) — ⚠️ CLOSED_WITH_LIMITATIONS
+
+**Closed by**: operator, after the recovery investigation was explicitly
+terminated.
+
+**Delivered**:
+- Monitoring configuration surface (`MonitoringConfig` in `config.py`) with
+  provider modes and failure policy
+- CLI `hardware inspect` command with human and JSON output
+- Hardware capability detection (`monitoring/capabilities.py`) covering OS,
+  CPU, memory, swap, GPUs and provider availability
+- Graceful degradation: monitoring is an optional dependency and the
+  benchmark engine stays operational when it is unavailable
+- Benchmark result fields for monitoring summary and evidence paths
+
+**Limitations**:
+- The full telemetry providers (SystemProvider, NvidiaProvider,
+  AppleProvider), the `HardwareMonitor` lifecycle and the monitoring evidence
+  writers are not present in the working tree.
+- The pending BENCH-003 acceptance criteria are **not** claimed as passed.
+- Physical validation on operator NVIDIA hardware was not completed.
+
+**Consequence for BENCH-004**: hardware monitoring is never a mandatory
+matrix dependency. Matrix results reference monitoring evidence only when it
+exists.
+
+### BENCH-004 (Configuration Matrix) — ✅ Complete
 
 **Completed Work**:
-- SystemProvider: psutil-based CPU, memory, swap, disk I/O, process metrics
-- NvidiaProvider: NVML primary + nvidia-smi fallback for GPU utilization, memory, temperature, power, clocks, throttling
-- AppleProvider: psutil unified memory + optional powermetrics for Apple Silicon
-- HardwareMonitor: lifecycle management with phase correlation, monotonic scheduling
-- Statistics: time-weighted means, counter deltas, trapezoidal energy integration, per-repetition breakdown
-- Evidence: hardware-capabilities.json, hardware.jsonl (v1 schema), hardware-summary.json, hardware-phase-events.json, report.md
-- Configuration: YAML + CLI overrides (--monitor, --monitor-interval-ms, --monitor-strict)
-- CLI: `hardware inspect` command with human/JSON output
-- Platform support: Linux NVIDIA (NVML/smi), Linux CPU-only, macOS Apple Silicon
-- Graceful degradation: best-effort default, strict mode optional
+- Optional `matrix` YAML section with Pydantic validation
+- Deterministic Cartesian and explicit candidate generation
+- Include and exclude rules with defined matching semantics
+- Configuration deduplication and stable SHA-256 identifiers
+- Execution planning that never starts a runtime
+- Sequential execution reusing the BENCH-002 benchmark runner
+- Failure handling, cleanup verification and execution limits
+- Atomic checkpoints, resume and explicit retry
+- Matrix evidence directory and Markdown report
+- CLI commands: `matrix validate`, `matrix plan`, `matrix run`,
+  `matrix resume`, `matrix status`
+- 85 new automated tests (matrix schema, generation, execution, resume)
+- BENCH-004.FIX-01 through FIX-07: result persistence, resume integrity,
+  run-ID separation and lifecycle timestamps (18 focused regression tests)
 
-**Acceptance Criteria**: All 42 criteria satisfied (AC-01 through AC-42)
+**Acceptance Criteria**: All 33 criteria satisfied (AC-01 through AC-33).
 
-**Physical Validation**: HUMAN_VALIDATION_PENDING — operator must run on physical NVIDIA hardware
-
-### BENCH-004 (Configuration Matrix)
-
-**Planned Work**:
-- YAML-based configuration files
-- Configuration schema with Pydantic validation
-- Parameter sweep framework
-- Grid search and random sampling support
-- Hardware-specific presets
-- Template system for new configurations
-
-**Acceptance Criteria**:
-- YAML configuration loading
-- Parameter validation
-- Scheduling engine (sequential execution)
-- Export of run configurations
-- LARM export format (phase 2)
+**Physical Validation**: COMPLETE — operator revalidation run
+`bench-004-physical-1be5bcfe2885-69e29d65` (Qwen4-35B-A3B, quick mode). Both
+configurations SUCCESS (threads=4 and threads=8), cleanup verified, no
+residual runtime. See `tests/evidence/BENCH-004/final-acceptance-report.md`.
 
 ### BENCH-005 (Results and Reporting)
 

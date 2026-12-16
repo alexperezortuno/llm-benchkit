@@ -61,6 +61,11 @@ uv run llm-benchkit doctor --json
 | `run` | Execute benchmark run (shortcut for `benchmark run`) |
 | `benchmark plan` | Show benchmark execution plan without starting runtime |
 | `benchmark run` | Execute complete benchmark lifecycle with evidence persistence |
+| `matrix validate` | Validate a configuration matrix definition |
+| `matrix plan` | Show the matrix execution plan without starting a runtime |
+| `matrix run` | Execute matrix configurations sequentially |
+| `matrix resume` | Resume an interrupted matrix run from its checkpoint |
+| `matrix status` | Show the persisted checkpoint state of a matrix run |
 | `--version` | Show version and exit |
 | `--help` | Show help message |
 
@@ -113,6 +118,65 @@ uv run llm-benchkit run -c configs/performance.example.yaml --repetitions 10
 uv run llm-benchkit run -c configs/performance.example.yaml --fingerprint
 ```
 
+## Configuration Matrix Quick Start
+
+The matrix engine runs several configurations of the same benchmark, one at a
+time, with checkpoints so an interrupted run can be resumed.
+
+```bash
+# Add a matrix section to a normal configuration file
+cat > matrix.yaml << 'EOF'
+runtime:
+  binary: "/path/to/llama-server"
+  port: 18060
+model:
+  name: "test-model"
+  path: "/path/to/model.gguf"
+parameters:
+  context: 16384
+  batch: 512
+  ubatch: 128
+  threads: 8
+  gpu_layers: 99
+output:
+  directory: "./results"
+benchmark:
+  mode: "quick"
+  prompt: "Summarize the CAP theorem."
+matrix:
+  name: thread-sweep
+  strategy: cartesian
+  parameters:
+    threads: [4, 8, 16]
+  execution:
+    max_combinations: 3
+    continue_on_failure: true
+    cooldown_seconds: 5
+    resume: true
+EOF
+
+# Validate the definition
+uv run llm-benchkit matrix validate -c matrix.yaml
+
+# Show the execution plan without starting a runtime
+uv run llm-benchkit matrix plan -c matrix.yaml
+
+# Execute the matrix sequentially
+uv run llm-benchkit matrix run -c matrix.yaml
+
+# Execute only the first configuration, then resume the rest
+uv run llm-benchkit matrix run -c matrix.yaml --limit 1
+uv run llm-benchkit matrix resume --run-id RUN_ID -c matrix.yaml
+
+# Inspect the persisted checkpoint
+uv run llm-benchkit matrix status --run-id RUN_ID
+```
+
+Exit codes for the matrix commands: `0` success, `1` failure, `2` partial
+execution, `130` interruption. See
+[Configuration Matrix](docs/features/configuration-matrix.md) for the full
+schema, filtering semantics, state machine and resume behavior.
+
 ## Documentation
 
 Build and serve documentation locally:
@@ -142,7 +206,9 @@ MIT License — see [LICENSE](LICENSE) for details.
 
 ## Project Status
 
-Early alpha. See [Roadmap](docs/roadmap.md) for planned tasks.
+Early alpha. BENCH-000 through BENCH-004 are complete and operator-validated
+(runtime lifecycle, performance benchmark, hardware capability detection, and
+the configuration matrix). See [Roadmap](docs/roadmap.md) for planned tasks.
 
 ## Contributing
 
