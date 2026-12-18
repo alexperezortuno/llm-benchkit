@@ -92,6 +92,17 @@ preview = true
     "too-many-positional-parameters",
     "unused-self",
 ]
+"src/llm_benchkit/context/**" = [
+    # The context benchmark orchestrates runtime lifecycle, prompt assembly,
+    # capacity validation and evaluation in ordered, long-lived sequences.
+    "too-many-statements",
+    "too-many-statements-in-try-clause",
+    "try-consider-else",
+    "too-many-parameters",
+    "too-many-positional-parameters",
+    "too-many-locals",
+    "unused-self",
+]
 "src/llm_benchkit/cli.py" = [
     # CLI orchestration wraps long command flows.
     "too-many-statements-in-try-clause",
