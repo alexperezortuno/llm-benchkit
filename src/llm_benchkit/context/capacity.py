@@ -69,9 +69,7 @@ def validate_context_capacity(
     check.required_tokens = required
     check.fits = required <= effective
     if not check.fits:
-        check.reason = (
-            f"required {required} tokens exceeds effective capacity {effective}"
-        )
+        check.reason = f"required {required} tokens exceeds effective capacity {effective}"
     return check
 
 

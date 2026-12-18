@@ -9,15 +9,13 @@ are never reported as exact.
 
 from __future__ import annotations
 
-import math
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Awaitable, Callable
 
 from llm_benchkit.context.dataset import DatasetGenerator
 from llm_benchkit.context.models import (
     ContextCase,
     PositionVerification,
-    RetrievalMode,
 )
 
 Tokenizer = Callable[[str], Awaitable[list[int] | None]]
@@ -102,9 +100,7 @@ class PromptAssembler:
         question = case.question
 
         fixed_prefix = _INSTRUCTIONS
-        fixed_text = (
-            _INSTRUCTIONS + _SECTION_SEPARATOR + _SECTION_SEPARATOR + question
-        )
+        fixed_text = _INSTRUCTIONS + _SECTION_SEPARATOR + _SECTION_SEPARATOR + question
 
         prefix_tokens = await self._tokenize(fixed_prefix)
         question_tokens = await self._tokenize(question)
@@ -114,8 +110,14 @@ class PromptAssembler:
             return self._assemble_estimated(case, needle_texts, needles_block, question)
 
         return await self._assemble_exact(
-            case, needle_texts, needles_block, question, fixed_text,
-            len(prefix_tokens), len(question_tokens), len(needles_tokens),
+            case,
+            needle_texts,
+            needles_block,
+            question,
+            fixed_text,
+            len(prefix_tokens),
+            len(question_tokens),
+            len(needles_tokens),
         )
 
     # ------------------------------------------------------------------
@@ -128,7 +130,6 @@ class PromptAssembler:
         needles_block: str,
         question: str,
     ) -> AssembledPrompt:
-        target = case.target_prompt_tokens
         prompt = self._render_prompt(case, needle_texts, needles_block, question, [], [])
         return AssembledPrompt(
             prompt=prompt,
@@ -168,9 +169,7 @@ class PromptAssembler:
         filler_budget = target - fixed_tokens - 2  # two section separators
         if filler_budget <= 0:
             return AssembledPrompt(
-                prompt=self._render_prompt(
-                    case, needle_texts, needles_block, question, [], []
-                ),
+                prompt=self._render_prompt(case, needle_texts, needles_block, question, [], []),
                 needle_start_token=None,
                 needle_end_token=None,
                 actual_prompt_tokens=None,
@@ -213,23 +212,21 @@ class PromptAssembler:
             delta = target - actual_count
             adjust = max(1, abs(delta) // per_sentence)
             if delta > 0:
-                before = before + stream.sentences(adjust)
+                before += stream.sentences(adjust)
             else:
                 remove = min(adjust, len(before) + len(after))
-                after = after[:-max(0, remove - len(before))] if remove > len(before) else after
+                after = after[: -max(0, remove - len(before))] if remove > len(before) else after
                 before = before[: max(0, len(before) - remove)]
-            prompt = self._render_prompt(
-                case, needle_texts, needles_block, question, before, after
-            )
+            prompt = self._render_prompt(case, needle_texts, needles_block, question, before, after)
             actual_tokens = await self._tokenize(prompt)
             actual_count = len(actual_tokens) if actual_tokens is not None else None
             iterations += 1
 
-        fitting_success = actual_count is not None and abs(actual_count - target) <= self.token_tolerance
-
-        start_token, end_token = await self._needle_offsets(
-            _INSTRUCTIONS, before, needles_block
+        fitting_success = (
+            actual_count is not None and abs(actual_count - target) <= self.token_tolerance
         )
+
+        start_token, end_token = await self._needle_offsets(_INSTRUCTIONS, before, needles_block)
         actual_normalized = None
         deviation = None
         if actual_count and start_token is not None:
@@ -249,7 +246,8 @@ class PromptAssembler:
             actual_normalized_position=actual_normalized,
             placement_deviation=deviation,
             position_verification=(
-                PositionVerification.DERIVED if start_token is not None
+                PositionVerification.DERIVED
+                if start_token is not None
                 else PositionVerification.UNAVAILABLE
             ),
             fitting_error=None,
