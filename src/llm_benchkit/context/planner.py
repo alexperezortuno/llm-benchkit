@@ -10,7 +10,6 @@ from llm_benchkit.context.dataset import DatasetGenerator
 from llm_benchkit.context.models import (
     ContextCase,
     ContextConfig,
-    RetrievalMode,
     case_count_for,
 )
 
@@ -113,6 +112,6 @@ def _default_run_id(seed: int) -> str:
 __all__ = [
     "PLAN_SCHEMA_VERSION",
     "ContextPlanner",
-    "case_count_for",
     "_default_run_id",
+    "case_count_for",
 ]
