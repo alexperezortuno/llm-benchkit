@@ -39,6 +39,7 @@ from llm_benchkit.context.planner import ContextPlanner
 from llm_benchkit.context.runner import ContextRunner
 
 __all__ = [
+    "MAX_FITTING_ITERATIONS",
     "AssembledPrompt",
     "CapacityCheck",
     "CaseState",
@@ -52,7 +53,6 @@ __all__ = [
     "ContextStatistics",
     "DatasetGenerator",
     "DatasetManifest",
-    "MAX_FITTING_ITERATIONS",
     "Needle",
     "PositionVerification",
     "PromptAssembler",
