@@ -183,8 +183,8 @@ Each task (BENCH-XXX) has:
 - Documentation
 - Operator validation gate
 
-**Current task**: BENCH-005 (Results and Reporting) — **ACCEPTED**
-**Next task**: BENCH-006 (Context Benchmark) — **requires explicit authorization**
+**Current task**: BENCH-006 (Context Benchmark) — **IMPLEMENTED / PENDING_VALIDATION**
+**Next task**: BENCH-007 (Code Quality Benchmark) — **requires explicit authorization**
 
 ## Human Validation Gates
 
@@ -252,9 +252,9 @@ Future agents should consult existing feature documentation before broad reposit
 - Fabricating missing measurements
 - Claiming physical validation on untested platforms
 
-## Current Implementation Status (BENCH-005)
+## Current Implementation Status (BENCH-006)
 
-### Implemented (BENCH-000 through BENCH-005)
+### Implemented (BENCH-000 through BENCH-006)
 - Python package with uv, src layout, version 0.1.0
 - CLI: `--help`, `--version`, `doctor` (human + JSON)
 - Environment detection: Python, OS, CPU, llama-server, nvidia-smi, powermetrics
@@ -295,14 +295,20 @@ Future agents should consult existing feature documentation before broad reposit
   `results show`, `results compare`, `results export`, `results report`,
   `results chart`
 - **397 automated tests** covering all scenarios
+- **Context benchmark** (BENCH-006): deterministic single/multi-needle retrieval
+  with seeded synthetic datasets, token-budget planning, context-capacity
+  validation, truncation classification, `quick`/`standard`/`full` modes,
+  `benchmark.context` YAML section, schema v2 results import/query
+- **CLI commands**: `context validate`, `context plan`, `context run` +
+  `benchmark plan|run --suite context`
+- **448 automated tests** (397 baseline + 51 new)
 - **Feature documentation**: runtime-configuration.md, runtime-lifecycle.md,
-  performance-benchmark.md, configuration-matrix.md, results-and-reporting.md,
-  results-database.md
+  performance-benchmark.md, configuration-matrix.md, context-benchmark.md,
+  results-and-reporting.md, results-database.md
 - **Task documentation**: BENCH-000.md, BENCH-001.md, BENCH-002.md,
-  BENCH-004.md, BENCH-005.md
+  BENCH-004.md, BENCH-005.md, BENCH-006.md
 
 ### Not Implemented (Future Tasks)
-- Context benchmark (BENCH-006)
 - Code quality benchmark (BENCH-007)
 - Agent benchmark (BENCH-008)
 - Scoring and ranking (BENCH-009)
