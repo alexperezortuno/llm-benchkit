@@ -16,6 +16,7 @@ class BenchmarkSuite(StrEnum):
     """Supported benchmark suites."""
 
     PERFORMANCE = "performance"
+    CONTEXT = "context"
 
 
 class BenchmarkMode(StrEnum):
@@ -77,6 +78,11 @@ class BenchmarkConfig(BaseModel):
 
     cache_prompt: bool = Field(default=False, description="Cache prompt for repeated requests")
     ignore_eos: bool = Field(default=True, description="Ignore EOS token for fixed budget")
+
+    context: Any = Field(
+        default=None,
+        description="Context benchmark section (BENCH-006); optional dict",
+    )
 
     request_timeout: float = Field(
         default=600.0, gt=0, description="Overall request deadline in seconds"
