@@ -26,16 +26,26 @@ from llm_benchkit.results.models import decode_record
 
 # filter key -> (sql column, applicable kinds)
 SQL_FILTERS: dict[str, tuple[str, frozenset[str]]] = {
-    "model": ("model_name", frozenset({"runtime", "benchmark"})),
+    "model": ("model_name", frozenset({"runtime", "benchmark", "context"})),
     "runtime_version": ("runtime_version", frozenset({"runtime"})),
     "state": (
         "status",
-        frozenset({"runtime", "benchmark", "matrix", "matrix_config", "matrix_attempt"}),
+        frozenset(
+            {
+                "runtime",
+                "benchmark",
+                "matrix",
+                "matrix_config",
+                "matrix_attempt",
+                "context",
+                "context_case",
+            }
+        ),
     ),
     "suite": ("suite", frozenset({"benchmark"})),
-    "mode": ("mode", frozenset({"benchmark"})),
+    "mode": ("mode", frozenset({"benchmark", "context"})),
     "backend": ("backend", frozenset({"benchmark"})),
-    "runtime_run_id": ("runtime_run_id", frozenset({"benchmark", "matrix_config"})),
+    "runtime_run_id": ("runtime_run_id", frozenset({"benchmark", "matrix_config", "context"})),
     "benchmark_run_id": (
         "benchmark_run_id",
         frozenset({"benchmark", "matrix_config", "sample"}),
@@ -43,8 +53,10 @@ SQL_FILTERS: dict[str, tuple[str, frozenset[str]]] = {
     "matrix_run_id": ("matrix_run_id", frozenset({"matrix"})),
     "matrix_name": ("matrix_name", frozenset({"matrix"})),
     "configuration_id": ("configuration_id", frozenset({"matrix_config"})),
+    "context_run_id": ("context_run_id", frozenset({"context", "context_case"})),
     "phase": ("phase", frozenset({"sample"})),
     "sample_status": ("status", frozenset({"sample"})),
+    "retrieval_mode": ("retrieval_mode", frozenset({"context_case"})),
 }
 
 # Python-side filter key -> applicable kinds
@@ -79,6 +91,8 @@ _STATE_COLUMNS = {
     "matrix": "execution_state",
     "matrix_config": "state",
     "matrix_attempt": "state",
+    "context": "status",
+    "context_case": "state",
 }
 
 
@@ -285,6 +299,29 @@ SORT_KEYS: dict[str, frozenset[str]] = {
     ),
     "matrix_attempt": frozenset({"id", "attempt_number", "state", "started_at"}),
     "sample": frozenset({"id", "phase", "sequence", "status", "ttft_ms", "end_to_end_ms"}),
+    "context": frozenset(
+        {
+            "id",
+            "context_run_id",
+            "model_name",
+            "mode",
+            "status",
+            "dataset_seed",
+            "exact_match_accuracy",
+            "needle_retrieval_accuracy",
+            "complete_retrieval_accuracy",
+        }
+    ),
+    "context_case": frozenset(
+        {
+            "id",
+            "target_prompt_tokens",
+            "needle_position",
+            "retrieval_mode",
+            "repetition",
+            "state",
+        }
+    ),
 }
 
 DEFAULT_SORTS: dict[str, str] = {
@@ -294,6 +331,8 @@ DEFAULT_SORTS: dict[str, str] = {
     "matrix_config": "execution_index",
     "matrix_attempt": "attempt_number",
     "sample": "phase",
+    "context": "id",
+    "context_case": "id",
 }
 
 
