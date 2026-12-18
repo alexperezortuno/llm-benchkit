@@ -75,6 +75,9 @@ uv run llm-benchkit doctor --json
 | `results export` | Export query results to JSON, CSV or Markdown |
 | `results report` | Generate a standalone HTML or Markdown report |
 | `results chart` | Generate an offline SVG chart |
+| `context validate` | Validate the context benchmark section (never starts a runtime) |
+| `context plan` | Print the deterministic context benchmark plan |
+| `context run` | Execute the context benchmark lifecycle |
 | `--version` | Show version and exit |
 | `--help` | Show help message |
 
@@ -215,6 +218,30 @@ See [Results and Reporting](docs/features/results-and-reporting.md) and
 [Results Database](docs/features/results-database.md) for the full command
 surface, schema and reconciliation semantics.
 
+## Context Benchmark Quick Start
+
+The context benchmark (BENCH-006) plants one or more target records in a large,
+deterministic filler context and scores retrieval with plain string matching —
+no external model or LLM judge.
+
+```bash
+# Use example configuration (see configs/context.example.yaml)
+# Validate the context section and print the plan (never starts a runtime)
+uv run llm-benchkit context validate -c configs/context.example.yaml
+uv run llm-benchkit context plan -c configs/context.example.yaml --json
+
+# Execute the benchmark lifecycle (starts llama-server)
+uv run llm-benchkit context run -c configs/context.example.yaml
+
+# Equivalent via the shared benchmark group
+uv run llm-benchkit benchmark plan --suite context -c configs/context.example.yaml
+uv run llm-benchkit benchmark run --suite context -c configs/context.example.yaml
+```
+
+Modes and case counts: `quick` 4, `standard` 36, `full` 150. See
+[Context Benchmark](docs/features/context-benchmark.md) for the full schema,
+determinism guarantees and truncation semantics.
+
 ## Documentation
 
 Build and serve documentation locally:
@@ -254,7 +281,9 @@ All six MVP phases (BENCH-000 through BENCH-005) are closed:
 - BENCH-004 Configuration Matrix — ACCEPTED
 - BENCH-005 Results and Reporting — ACCEPTED
 
-BENCH-006 through BENCH-011 are pending. See [Roadmap](docs/roadmap.md).
+BENCH-006 Context Benchmark is IMPLEMENTED and pending operator validation
+(AC-49 physical validation against a real model); BENCH-007 through BENCH-011
+are pending. See [Roadmap](docs/roadmap.md).
 
 ## Contributing
 
