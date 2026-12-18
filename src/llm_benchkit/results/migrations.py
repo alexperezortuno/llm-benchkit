@@ -13,7 +13,7 @@ class Migration:
     sql: str
 
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 
 MIGRATIONS: tuple[Migration, ...] = (
@@ -216,6 +216,79 @@ MIGRATIONS: tuple[Migration, ...] = (
             final_status          TEXT
         );
         CREATE INDEX idx_import_history_source ON import_history (source_directory);
+        """,
+    ),
+    Migration(
+        version=2,
+        sql="""
+        CREATE TABLE context_runs (
+            id                          INTEGER PRIMARY KEY AUTOINCREMENT,
+            context_run_id              TEXT NOT NULL,
+            source_identity             TEXT NOT NULL UNIQUE,
+            runtime_run_id              TEXT,
+            mode                        TEXT,
+            status                      TEXT,
+            model_name                  TEXT,
+            dataset_fingerprint         TEXT,
+            generator_version           TEXT,
+            dataset_seed                INTEGER,
+            planned_cases               INTEGER,
+            attempted_cases             INTEGER,
+            success_cases               INTEGER,
+            skipped_cases               INTEGER,
+            failed_cases                INTEGER,
+            evaluated_cases             INTEGER,
+            context_overflow_count      INTEGER,
+            exact_match_accuracy        REAL,
+            needle_retrieval_accuracy   REAL,
+            complete_retrieval_accuracy REAL,
+            execution_success_rate      REAL,
+            context_config              TEXT,
+            source_timestamps           TEXT,
+            normalized_started_at       TEXT,
+            normalized_completed_at     TEXT,
+            timezone_uncertainty        INTEGER NOT NULL DEFAULT 0,
+            source_fingerprint          TEXT
+        );
+        CREATE INDEX idx_context_runs_model ON context_runs (model_name);
+        CREATE INDEX idx_context_runs_mode ON context_runs (mode);
+        CREATE INDEX idx_context_runs_status ON context_runs (status);
+
+        CREATE TABLE context_cases (
+            id                          INTEGER PRIMARY KEY AUTOINCREMENT,
+            context_id                  INTEGER NOT NULL REFERENCES context_runs (id),
+            case_id                     TEXT NOT NULL,
+            execution_id                TEXT,
+            target_prompt_tokens        INTEGER,
+            needle_position             REAL,
+            retrieval_mode              TEXT,
+            repetition                  INTEGER,
+            state                       TEXT,
+            requested_prompt_tokens     INTEGER,
+            actual_prompt_tokens        INTEGER,
+            prompt_token_delta          INTEGER,
+            tokenizer_available         INTEGER,
+            exact_tokenization          INTEGER,
+            configured_context          INTEGER,
+            effective_context_capacity  INTEGER,
+            context_budget_ok           INTEGER,
+            skip_reason                 TEXT,
+            actual_normalized_position  REAL,
+            placement_deviation         REAL,
+            position_verification       TEXT,
+            needle_correct              INTEGER,
+            needle_expected             INTEGER,
+            complete                    INTEGER,
+            exact_match                 INTEGER,
+            truncation_status           TEXT,
+            evaluation                  TEXT,
+            error                       TEXT,
+            error_classification        TEXT,
+            evidence_references         TEXT,
+            UNIQUE (context_id, execution_id)
+        );
+        CREATE INDEX idx_context_cases_run ON context_cases (context_id);
+        CREATE INDEX idx_context_cases_state ON context_cases (state);
         """,
     ),
 )
