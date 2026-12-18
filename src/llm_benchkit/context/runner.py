@@ -12,7 +12,6 @@ import asyncio
 import time
 from datetime import datetime
 from pathlib import Path
-from typing import Any
 
 from llm_benchkit.benchmark.client import CompletionRequest, InferenceResult, LlamaCppClient
 from llm_benchkit.benchmark.models import (
@@ -25,8 +24,8 @@ from llm_benchkit.config import BenchkitConfig
 from llm_benchkit.context.assembler import PromptAssembler
 from llm_benchkit.context.capacity import detect_truncation, validate_context_capacity
 from llm_benchkit.context.dataset import DatasetGenerator
-from llm_benchkit.context.evidence import ContextEvidenceManager
 from llm_benchkit.context.evaluation import evaluate_retrieval
+from llm_benchkit.context.evidence import ContextEvidenceManager
 from llm_benchkit.context.models import (
     CaseState,
     ContextCase,
@@ -126,9 +125,7 @@ class ContextRunner:
     async def _prepare_client(self) -> None:
         if self.client is not None:
             return
-        self.runtime = LlamaCppRuntime(
-            self.config, evidence_dir=self.evidence_dir / "runtime"
-        )
+        self.runtime = LlamaCppRuntime(self.config, evidence_dir=self.evidence_dir / "runtime")
         self.runtime.start()
         await self.runtime.wait_until_ready()
         await self.runtime.collect_metadata()
@@ -143,9 +140,7 @@ class ContextRunner:
             request_timeout=self.benchmark_config.request_timeout,
         )
 
-    async def _run_case(
-        self, case: ContextCase, assembler: PromptAssembler
-    ) -> ContextCaseResult:
+    async def _run_case(self, case: ContextCase, assembler: PromptAssembler) -> ContextCaseResult:
         result = ContextCaseResult(case=case, state=CaseState.ATTEMPTED)
         result.configured_context = self._context_size
         result.reserved_response_tokens = self.benchmark_config.max_tokens
@@ -226,9 +221,7 @@ class ContextRunner:
         else:
             result.state = CaseState.FAILED
             result.error = inference.error
-            result.error_classification = (
-                inference.error.split(":")[0] if inference.error else None
-            )
+            result.error_classification = inference.error.split(":")[0] if inference.error else None
         return result
 
     @staticmethod
@@ -296,10 +289,15 @@ class ContextRunner:
                     ),
                     "port_release_verified": self.runtime.lifecycle.port_release_verified,
                 }
-                try:
-                    await self.runtime.persist_evidence({})
-                except Exception:
-                    pass
+                # Only persist runtime evidence when the runtime actually started
+                # and created an evidence directory; a runtime that failed before
+                # startup has no configuration path and must not write to cwd.
+                config_path = self.runtime.lifecycle.evidence_paths.get("configuration")
+                if config_path:
+                    try:
+                        await self.runtime.persist_evidence({})
+                    except Exception:
+                        pass
         if self.client is not None and self._injected_client is None:
             await self.client.close()
 
