@@ -41,7 +41,15 @@ results_app = typer.Typer(
 )
 
 # Entity kinds accepted by list/show/export.
-ENTITY_KINDS = ("runtime", "benchmark", "matrix", "matrix_config", "sample")
+ENTITY_KINDS = (
+    "runtime",
+    "benchmark",
+    "matrix",
+    "matrix_config",
+    "sample",
+    "context",
+    "context_case",
+)
 EXPORT_FORMATS = ("json", "csv", "markdown")
 REPORT_FORMATS = ("html", "markdown")
 
@@ -423,13 +431,18 @@ def _resolve_entity(
     identity: str,
     matrix_run_id: str | None = None,
 ) -> dict | None:
-    if kind == "runtime":
-        return repository.get_runtime_run(identity)
-    if kind == "benchmark":
-        return repository.get_benchmark_run(identity)
-    if kind == "matrix":
-        return repository.get_matrix_run(identity)
-    if kind == "matrix_config":
+    simple = {
+        "runtime": repository.get_runtime_run,
+        "benchmark": repository.get_benchmark_run,
+        "matrix": repository.get_matrix_run,
+        "context": repository.get_context_run,
+    }
+    if kind in simple:
+        return simple[kind](identity)
+
+    if kind == "context_case":
+        rows = repository.list_entities("context_case", filters={"case_id": identity})
+    elif kind == "matrix_config":
         filters = {"configuration_id": identity}
         if matrix_run_id:
             filters["matrix_run_id"] = matrix_run_id
@@ -439,11 +452,11 @@ def _resolve_entity(
                 f"matrix_config '{identity}' matches {len(rows)} records; "
                 "specify --matrix to disambiguate"
             )
-        return rows[0] if rows else None
-    if kind == "sample":
+    elif kind == "sample":
         rows = repository.list_entities("sample", filters={"sample_status": identity})
-        return rows[0] if rows else None
-    return None
+    else:
+        return None
+    return rows[0] if rows else None
 
 
 def _print_single_record(record: dict) -> None:

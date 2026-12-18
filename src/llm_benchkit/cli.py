@@ -24,6 +24,7 @@ from llm_benchkit.benchmark import (
     create_benchmark_plan,
 )
 from llm_benchkit.config import load_config, load_matrix_config
+from llm_benchkit.context.cli import context_app, context_plan, context_run
 from llm_benchkit.matrix import (
     ExecutionState,
     MatrixPlan,
@@ -107,6 +108,7 @@ matrix_app = typer.Typer(
 app.add_typer(matrix_app, name="matrix")
 
 app.add_typer(results_app, name="results")
+app.add_typer(context_app, name="context")
 
 
 def check_binary(name: str, path: str | None = None) -> dict:
@@ -989,6 +991,10 @@ def _execute_benchmark_plan(  # ruff: ignore[too-many-parameters, too-many-posit
     json_output: bool,
 ) -> None:
     """Execute benchmark plan generation logic."""
+    if suite == BenchmarkSuite.CONTEXT:
+        context_plan(config=config, mode=mode, json_output=json_output)
+        return
+
     base_config, bench_config = _load_benchmark_config(config)
 
     # Apply suite override
@@ -1297,6 +1303,10 @@ def _execute_benchmark_run(  # ruff: ignore[too-many-parameters, too-many-positi
     json_output: bool,
 ) -> None:
     """Execute benchmark run logic."""
+    if suite == BenchmarkSuite.CONTEXT:
+        context_run(config=config, mode=mode, json_output=json_output)
+        return
+
     base_config, bench_config = _load_benchmark_config(config)
 
     # Apply suite override

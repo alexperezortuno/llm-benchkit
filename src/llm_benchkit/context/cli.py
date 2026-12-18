@@ -32,7 +32,7 @@ context_app = typer.Typer(
 
 def _load_context_inputs(
     config: Path, mode: BenchmarkMode | None = None
-) -> tuple[BenchkitConfig, ContextConfig, "BenchmarkConfig"]:
+) -> tuple[BenchkitConfig, ContextConfig, BenchmarkConfig]:
     """Load and resolve the context configuration from a YAML file."""
     cfg = load_config(config)
     raw = yaml.safe_load(config.read_text(encoding="utf-8")) or {}
@@ -42,9 +42,13 @@ def _load_context_inputs(
     if isinstance(bench_data, dict):
         context_data = bench_data.get("context") or {}
 
-    bench_config = BenchmarkConfig(
-        **{k: v for k, v in bench_data.items() if k != "context"}
-    )
+    bench_data_no_context = {k: v for k, v in bench_data.items() if k != "context"}
+    # The context benchmark generates its own prompts; the shared benchmark
+    # section still requires a non-empty ``prompt`` field, so inject a
+    # placeholder when the YAML omits it.
+    if "prompt" not in bench_data_no_context:
+        bench_data_no_context["prompt"] = "context"
+    bench_config = BenchmarkConfig(**bench_data_no_context)
     overrides = {"mode": mode} if mode is not None else {}
     effective = apply_mode_defaults(bench_config, overrides)
     context_config = resolve_context_config(context_data, effective.mode)
@@ -255,9 +259,9 @@ def context_run(
 
 
 __all__ = [
+    "_load_context_inputs",
     "context_app",
     "context_plan",
     "context_run",
     "context_validate",
-    "_load_context_inputs",
 ]
