@@ -12,7 +12,7 @@ This directory contains detailed specifications for each development task.
 | BENCH-003 | Hardware Monitoring | ⚠️ CLOSED_WITH_LIMITATIONS | — |
 | BENCH-004 | Configuration Matrix | ✅ ACCEPTED | [BENCH-004.md](BENCH-004.md) |
 | BENCH-005 | Results and Reporting | ✅ ACCEPTED | [BENCH-005.md](BENCH-005.md) |
-| BENCH-006 | Context Benchmark | 🔄 Planned | — |
+| BENCH-006 | Context Benchmark | ⏳ PENDING_VALIDATION | [BENCH-006.md](BENCH-006.md) |
 | BENCH-007 | Code Quality Benchmark | 🔄 Planned | — |
 | BENCH-008 | Agent Benchmark | 🔄 Planned | — |
 | BENCH-009 | Scoring and Ranking | 🔄 Planned | — |
