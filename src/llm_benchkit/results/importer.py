@@ -9,6 +9,7 @@ from typing import Any
 
 from llm_benchkit.results.models import (
     ENTITY_KIND_BENCHMARK,
+    ENTITY_KIND_CONTEXT,
     ENTITY_KIND_MATRIX,
     ENTITY_KIND_RUNTIME,
     EntityStatus,
@@ -146,6 +147,10 @@ class Importer:
             base, lambda d: (d / "checkpoint.json").exists() or (d / "matrix-results.json").exists()
         )
 
+    def discover_context_dirs(self) -> list[Path]:
+        base = self.source_root / "context"
+        return self._discover(base, lambda d: (d / "context.json").exists())
+
     def _discover(self, base: Path, predicate: Any) -> list[Path]:
         if not base.is_dir():
             return []
@@ -188,7 +193,10 @@ class Importer:
         runtime_dirs = self.discover_runtime_dirs()
         benchmark_dirs = self.discover_benchmark_dirs()
         matrix_dirs = self.discover_matrix_dirs()
-        report.discovered = len(runtime_dirs) + len(benchmark_dirs) + len(matrix_dirs)
+        context_dirs = self.discover_context_dirs()
+        report.discovered = (
+            len(runtime_dirs) + len(benchmark_dirs) + len(matrix_dirs) + len(context_dirs)
+        )
 
         for runtime_dir in runtime_dirs:
             self._import_runtime_dir(runtime_dir, report)
@@ -198,6 +206,9 @@ class Importer:
 
         for matrix_dir in matrix_dirs:
             self._import_matrix_dir(matrix_dir, report, benchmark_dirs)
+
+        for context_dir in context_dirs:
+            self._import_context_dir(context_dir, report)
 
         if not self.dry_run:
             self._record_import_history(report)
@@ -845,6 +856,167 @@ class Importer:
                 self.repository.record_evidence_reference(
                     ENTITY_KIND_MATRIX,
                     matrix_run_id,
+                    artifact.removesuffix(".json").removesuffix(".md"),
+                    self._relative(path),
+                    self._source_root_id,
+                    availability="present",
+                )
+
+    # ------------------------------------------------------------------
+    # Context import (BENCH-006)
+    # ------------------------------------------------------------------
+    def _import_context_dir(self, run_dir: Path, report: ImportReport) -> None:
+        try:
+            context = self._read_optional_json(run_dir, "context.json")
+            if context is None:
+                report.record(ENTITY_KIND_CONTEXT, run_dir.name, EntityStatus.SKIPPED.value)
+                return
+
+            run_id = str(context.get("run_id") or run_dir.name.rsplit("-", 1)[-1])
+            model_name = str(context.get("model") or "")
+            mode = str(context.get("mode") or "")
+            dataset = context.get("dataset") or {}
+            statistics = context.get("statistics") or {}
+            config = context.get("config") or {}
+
+            source_timestamps = {
+                "started_at": context.get("started_at"),
+                "completed_at": context.get("completed_at"),
+            }
+            normalized, uncertain = normalize_timestamps(source_timestamps)
+
+            record = {
+                "context_run_id": run_id,
+                "source_identity": content_fingerprint(
+                    {
+                        "kind": "context",
+                        "run_id": run_id,
+                        "model": model_name,
+                        "mode": mode,
+                        "started_at": context.get("started_at"),
+                    }
+                ),
+                "runtime_run_id": context.get("runtime_run_id"),
+                "mode": mode,
+                "status": context.get("status"),
+                "model_name": model_name,
+                "dataset_fingerprint": dataset.get("dataset_fingerprint"),
+                "generator_version": dataset.get("generator_version"),
+                "dataset_seed": dataset.get("dataset_seed"),
+                "planned_cases": statistics.get("planned_cases"),
+                "attempted_cases": statistics.get("attempted_cases"),
+                "success_cases": statistics.get("success_cases"),
+                "skipped_cases": statistics.get("skipped_cases"),
+                "failed_cases": statistics.get("failed_cases"),
+                "evaluated_cases": statistics.get("evaluated_cases"),
+                "context_overflow_count": statistics.get("context_overflow_count"),
+                "exact_match_accuracy": statistics.get("exact_match_accuracy"),
+                "needle_retrieval_accuracy": statistics.get("needle_retrieval_accuracy"),
+                "complete_retrieval_accuracy": statistics.get("complete_retrieval_accuracy"),
+                "execution_success_rate": statistics.get("execution_success_rate"),
+                "context_config": config if config else None,
+                "source_timestamps": source_timestamps,
+                "normalized_started_at": normalized.get("started_at"),
+                "normalized_completed_at": normalized.get("completed_at"),
+                "timezone_uncertainty": 1 if uncertain else 0,
+                "source_fingerprint": "",
+            }
+            record["source_fingerprint"] = self._fingerprint(record)
+
+            if not self.dry_run:
+                status, context_id = self.repository.upsert_context_run(record)
+                self._import_context_cases(context_id, run_dir, context)
+                self._record_context_evidence(run_dir, run_id)
+            else:
+                status = EntityStatus.INSERTED.value
+            report.record(ENTITY_KIND_CONTEXT, run_id, status)
+        except Exception as exc:
+            report.errors.append({"source": str(run_dir), "error": str(exc)})
+            report.record(ENTITY_KIND_CONTEXT, run_dir.name, EntityStatus.FAILED.value, str(exc))
+
+    def _import_context_cases(
+        self, context_id: int, run_dir: Path, context: dict[str, Any]
+    ) -> None:
+        cases = context.get("cases") or []
+        if not isinstance(cases, list):
+            return
+        for case in cases:
+            if not isinstance(case, dict):
+                continue
+            evaluation = case.get("evaluation")
+            truncation = case.get("truncation") or {}
+            record = {
+                "context_id": context_id,
+                "case_id": case.get("case_id"),
+                "execution_id": case.get("execution_id") or case.get("case_id"),
+                "target_prompt_tokens": case.get("target_prompt_tokens"),
+                "needle_position": case.get("requested_position"),
+                "retrieval_mode": case.get("retrieval_mode"),
+                "repetition": case.get("repetition"),
+                "state": case.get("state"),
+                "requested_prompt_tokens": case.get("requested_prompt_tokens"),
+                "actual_prompt_tokens": case.get("actual_prompt_tokens"),
+                "prompt_token_delta": case.get("prompt_token_delta"),
+                "tokenizer_available": 1
+                if case.get("tokenizer_available") is True
+                else 0
+                if case.get("tokenizer_available") is False
+                else None,
+                "exact_tokenization": 1
+                if case.get("exact_tokenization") is True
+                else 0
+                if case.get("exact_tokenization") is False
+                else None,
+                "configured_context": case.get("configured_context"),
+                "effective_context_capacity": case.get("effective_context_capacity"),
+                "context_budget_ok": 1
+                if case.get("context_budget_ok") is True
+                else 0
+                if case.get("context_budget_ok") is False
+                else None,
+                "skip_reason": case.get("skip_reason"),
+                "actual_normalized_position": case.get("actual_normalized_position"),
+                "placement_deviation": case.get("placement_deviation"),
+                "position_verification": case.get("position_verification"),
+                "needle_correct": (
+                    evaluation.get("needle_correct") if isinstance(evaluation, dict) else None
+                ),
+                "needle_expected": (
+                    evaluation.get("needle_expected") if isinstance(evaluation, dict) else None
+                ),
+                "complete": 1
+                if isinstance(evaluation, dict) and evaluation.get("complete") is True
+                else 0
+                if isinstance(evaluation, dict) and evaluation.get("complete") is False
+                else None,
+                "exact_match": 1
+                if isinstance(evaluation, dict) and evaluation.get("exact_match") is True
+                else 0
+                if isinstance(evaluation, dict) and evaluation.get("exact_match") is False
+                else None,
+                "truncation_status": (
+                    truncation.get("status") if isinstance(truncation, dict) else None
+                ),
+                "evaluation": evaluation if evaluation else None,
+                "error": case.get("error"),
+                "error_classification": case.get("error_classification"),
+                "evidence_references": case.get("evidence_references"),
+            }
+            self.repository.upsert_context_case(record)
+
+    def _record_context_evidence(self, run_dir: Path, run_id: str) -> None:
+        for artifact in (
+            "context.json",
+            "plan.json",
+            "dataset-manifest.json",
+            "cases.json",
+            "report.md",
+        ):
+            path = run_dir / artifact
+            if path.is_file():
+                self.repository.record_evidence_reference(
+                    ENTITY_KIND_CONTEXT,
+                    run_id,
                     artifact.removesuffix(".json").removesuffix(".md"),
                     self._relative(path),
                     self._source_root_id,
