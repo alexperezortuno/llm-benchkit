@@ -9,6 +9,8 @@ from llm_benchkit.results.database import Database
 from llm_benchkit.results.models import (
     BENCHMARK_RUN_COLUMNS,
     BENCHMARK_SAMPLE_COLUMNS,
+    CONTEXT_CASE_COLUMNS,
+    CONTEXT_RUN_COLUMNS,
     EVIDENCE_REFERENCE_COLUMNS,
     IMPORT_HISTORY_COLUMNS,
     MATRIX_ATTEMPT_COLUMNS,
@@ -45,6 +47,8 @@ def _table_and_columns(kind: str) -> tuple[str, tuple[str, ...]]:
         "matrix_config": ("matrix_configurations", MATRIX_CONFIGURATION_COLUMNS),
         "matrix_attempt": ("matrix_attempts", MATRIX_ATTEMPT_COLUMNS),
         "sample": ("benchmark_samples", BENCHMARK_SAMPLE_COLUMNS),
+        "context": ("context_runs", CONTEXT_RUN_COLUMNS),
+        "context_case": ("context_cases", CONTEXT_CASE_COLUMNS),
     }
     return tables[kind]
 
@@ -54,6 +58,7 @@ def _identity_column(kind: str) -> str:
         "runtime": "runtime_run_id",
         "benchmark": "benchmark_run_id",
         "matrix": "matrix_run_id",
+        "context": "context_run_id",
     }[kind]
 
 
@@ -181,6 +186,32 @@ class Repository:
             return EntityStatus.UNCHANGED.value, existing["id"]
         return EntityStatus.CONFLICT.value, existing["id"]
 
+    # ------------------------------------------------------------------
+    # Context runs and cases (BENCH-006)
+    # ------------------------------------------------------------------
+    def upsert_context_run(self, record: dict[str, Any]) -> tuple[str, int]:
+        existing = self._find_by_identity("context_runs", record["source_identity"])
+        if existing is None:
+            row_id = self._insert("context_runs", CONTEXT_RUN_COLUMNS, record)
+            return EntityStatus.INSERTED.value, row_id
+        if existing["source_fingerprint"] == record["source_fingerprint"]:
+            return EntityStatus.UNCHANGED.value, existing["id"]
+        self._update("context_runs", CONTEXT_RUN_COLUMNS, record, existing["id"])
+        return EntityStatus.UPDATED.value, existing["id"]
+
+    def upsert_context_case(self, record: dict[str, Any]) -> tuple[str, int]:
+        existing = self.fetch_one(
+            "SELECT * FROM context_cases WHERE context_id = ? AND execution_id = ?",
+            (record["context_id"], record["execution_id"]),
+        )
+        if existing is None:
+            row_id = self._insert("context_cases", CONTEXT_CASE_COLUMNS, record)
+            return EntityStatus.INSERTED.value, row_id
+        if self._same_content(existing, record, CONTEXT_CASE_COLUMNS):
+            return EntityStatus.UNCHANGED.value, existing["id"]
+        self._update("context_cases", CONTEXT_CASE_COLUMNS, record, existing["id"])
+        return EntityStatus.UPDATED.value, existing["id"]
+
     def _same_content(
         self, existing: dict[str, Any], record: dict[str, Any], columns: tuple[str, ...]
     ) -> bool:
@@ -191,9 +222,6 @@ class Repository:
                 return False
         return True
 
-    # ------------------------------------------------------------------
-    # Evidence references and import history
-    # ------------------------------------------------------------------
     def record_evidence_reference(
         self,
         entity_type: str,
@@ -273,6 +301,12 @@ class Repository:
                 return []
             extra_where = "benchmark_id = ?"
             extra_params = [run["id"]]
+        elif kind == "context_case" and "context_run_id" in resolved_filters:
+            run = self.get_context_run(str(resolved_filters.pop("context_run_id")))
+            if run is None:
+                return []
+            extra_where = "context_id = ?"
+            extra_params = [run["id"]]
 
         where, params = sql_where(kind, resolved_filters)
         if extra_where:
@@ -297,6 +331,9 @@ class Repository:
 
     def get_matrix_run(self, matrix_run_id: str) -> dict[str, Any] | None:
         return self._resolve_unique("matrix_runs", "matrix_run_id", matrix_run_id)
+
+    def get_context_run(self, context_run_id: str) -> dict[str, Any] | None:
+        return self._resolve_unique("context_runs", "context_run_id", context_run_id)
 
     def _resolve_unique(self, table: str, column: str, value: str) -> dict[str, Any] | None:
         rows = self.fetch_all(f"SELECT * FROM {table} WHERE {column} = ?", (value,))
@@ -334,6 +371,13 @@ class Repository:
         rows = self.fetch_all(
             "SELECT * FROM matrix_attempts WHERE configuration_id = ? ORDER BY attempt_number",
             (configuration_id,),
+        )
+        return decode_rows(rows)
+
+    def list_context_cases_for_run(self, context_id: int) -> list[dict[str, Any]]:
+        rows = self.fetch_all(
+            "SELECT * FROM context_cases WHERE context_id = ? ORDER BY id",
+            (context_id,),
         )
         return decode_rows(rows)
 
