@@ -66,19 +66,90 @@ _IDENTIFIER_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 # Filler vocabulary: lowercase alphabetic words only, so it cannot contain
 # uppercase project names or dashed identifiers.
 _FILLER_WORDS: tuple[str, ...] = (
-    "the", "a", "an", "system", "process", "record", "data", "local", "benchmark",
-    "evaluation", "pipeline", "module", "service", "index", "cache", "stream",
-    "buffer", "segment", "metric", "sample", "window", "cycle", "queue", "store",
-    "layer", "node", "worker", "task", "batch", "frame", "field", "value",
-    "entry", "source", "target", "region", "state", "model", "token", "context",
-    "memory", "thread", "signal", "event", "trace", "check", "verify", "report",
-    "output", "input", "logic", "routine", "schedule", "threshold", "offset",
-    "length", "weight", "score", "level", "range", "group", "order", "step",
-    "phase", "unit", "section", "block", "path", "line", "point", "mark",
+    "the",
+    "a",
+    "an",
+    "system",
+    "process",
+    "record",
+    "data",
+    "local",
+    "benchmark",
+    "evaluation",
+    "pipeline",
+    "module",
+    "service",
+    "index",
+    "cache",
+    "stream",
+    "buffer",
+    "segment",
+    "metric",
+    "sample",
+    "window",
+    "cycle",
+    "queue",
+    "store",
+    "layer",
+    "node",
+    "worker",
+    "task",
+    "batch",
+    "frame",
+    "field",
+    "value",
+    "entry",
+    "source",
+    "target",
+    "region",
+    "state",
+    "model",
+    "token",
+    "context",
+    "memory",
+    "thread",
+    "signal",
+    "event",
+    "trace",
+    "check",
+    "verify",
+    "report",
+    "output",
+    "input",
+    "logic",
+    "routine",
+    "schedule",
+    "threshold",
+    "offset",
+    "length",
+    "weight",
+    "score",
+    "level",
+    "range",
+    "group",
+    "order",
+    "step",
+    "phase",
+    "unit",
+    "section",
+    "block",
+    "path",
+    "line",
+    "point",
+    "mark",
 )
 
 _FILLER_STARTERS: tuple[str, ...] = (
-    "The", "A", "Each", "This", "An", "Every", "One", "No", "Several", "Many",
+    "The",
+    "A",
+    "Each",
+    "This",
+    "An",
+    "Every",
+    "One",
+    "No",
+    "Several",
+    "Many",
 )
 
 
@@ -201,7 +272,7 @@ class DatasetGenerator:
     # ------------------------------------------------------------------
     # Filler prose
     # ------------------------------------------------------------------
-    def filler_words(self, case_id: str) -> "FillerStream":
+    def filler_words(self, case_id: str) -> FillerStream:
         """Return a deterministic filler word stream for a case."""
         rng = random.Random(self._derive_seed(case_id) ^ 0x5DEECE66D)
         return FillerStream(rng)
@@ -267,8 +338,8 @@ class FillerStream:
 
 
 __all__ = [
+    "PROJECT_NAMES",
     "DatasetGenerator",
     "DatasetManifest",
     "FillerStream",
-    "PROJECT_NAMES",
 ]
