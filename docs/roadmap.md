@@ -12,7 +12,7 @@ This document outlines the planned task sequence for llm-benchkit development.
 | BENCH-003 | Hardware Monitoring | psutil, NVML, powermetrics integration | ⚠️ CLOSED_WITH_LIMITATIONS |
 | BENCH-004 | Configuration Matrix | YAML-based parameter sweeps | ✅ ACCEPTED |
 | BENCH-005 | Results and Reporting | SQLite storage, export formats | ✅ ACCEPTED |
-| BENCH-006 | Context Benchmark | Context capacity exercises | Pending |
+| BENCH-006 | Context Benchmark | Deterministic needle retrieval, capacity analysis | ⏳ PENDING_VALIDATION |
 | BENCH-007 | Code Quality Benchmark | Compilation, tests, validation | Pending |
 | BENCH-008 | Agent Benchmark | Tool calling, RAG accuracy | Pending |
 | BENCH-009 | Scoring and Ranking | Multi-objective optimization | Pending |
@@ -169,20 +169,26 @@ including AC-44 (operator validation).
 **Physical Validation**: Not required — the subsystem operates purely on
 pre-existing evidence files; no model loaded and no llama-server started.
 
-### BENCH-006 (Context Benchmark)
+### BENCH-006 (Context Benchmark) — ⏳ PENDING_VALIDATION
 
-**Planned Work**:
-- Context capacity regression testing
-- Large context prompt construction
-- Warmup page-in optimization measurement
-- Context eviction tracking
-- Memory gradient analysis
+**Status**: IMPLEMENTED / AUTOMATED_VALIDATION_PASS / HUMAN_VALIDATION_PENDING
 
-**Acceptance Criteria**:
-- Configurable context sizes
-- Prompt construction for capacity testing
-- Context eviction measurement
-- Memory usage analysis
+**Completed Work**:
+- Deterministic single- and multi-needle retrieval benchmark (no external judge)
+- Synthetic dataset generation from an explicit seed (no process-randomized hash)
+- Token-budget planning with a bounded fitting loop and derived needle offsets
+- Context-capacity validation and truncation classification
+- `quick`/`standard`/`full` modes with exact case counts (4/36/150)
+- `benchmark.context` YAML section, backward compatible with existing configs
+- CLI `context validate|plan|run` + `benchmark plan|run --suite context`
+- Results import/query integration via schema v2 migration (additive)
+- 448 automated tests (397 baseline + 51 new)
+
+**Acceptance Criteria**: 49 of 50 derived criteria PASS; AC-49 (physical
+validation against a real model) is HUMAN_VALIDATION_PENDING.
+
+**Physical Validation**: Pending operator execution — see
+`tests/evidence/BENCH-006/physical-validation-procedure.md`.
 
 ### BENCH-007 (Code Quality Benchmark)
 
@@ -271,7 +277,8 @@ pre-existing evidence files; no model loaded and no llama-server started.
 ## Roadmap Progress
 
 - MVP phases closed: 6/6 (BENCH-000 through BENCH-005).
-- Overall phases closed: 6/12 (BENCH-006 through BENCH-011 pending).
+- Overall phases implemented: 7/12 — BENCH-006 implemented, pending operator
+  validation (AC-49); BENCH-007 through BENCH-011 pending.
 - Overall phases accepted: 5/12 — BENCH-000, BENCH-001, BENCH-004 and
   BENCH-005 accepted, plus BENCH-002 accepted with documented limitations.
   BENCH-003 is closed with limitations and is not claimed as accepted or
