@@ -18,7 +18,7 @@ from typing import Any
 # Schema and units
 # ---------------------------------------------------------------------------
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 """Current SQLite schema version.
 
 A database whose recorded version is greater than this value is rejected
@@ -47,6 +47,9 @@ METRIC_DIRECTIONS: dict[str, str] = {
     "ttft_ms": LOWER_IS_BETTER,
     "end_to_end_ms": LOWER_IS_BETTER,
     "duration_seconds": LOWER_IS_BETTER,
+    "exact_match_accuracy": HIGHER_IS_BETTER,
+    "needle_retrieval_accuracy": HIGHER_IS_BETTER,
+    "complete_retrieval_accuracy": HIGHER_IS_BETTER,
 }
 
 METRIC_UNITS: dict[str, str] = {
@@ -56,6 +59,9 @@ METRIC_UNITS: dict[str, str] = {
     "ttft_ms": UNIT_MILLISECONDS,
     "end_to_end_ms": UNIT_MILLISECONDS,
     "duration_seconds": UNIT_SECONDS,
+    "exact_match_accuracy": "",
+    "needle_retrieval_accuracy": "",
+    "complete_retrieval_accuracy": "",
 }
 
 # Display labels for metrics in reports and charts.
@@ -66,6 +72,9 @@ METRIC_LABELS: dict[str, str] = {
     "ttft_ms": "Time to first token",
     "end_to_end_ms": "End-to-end latency",
     "duration_seconds": "Benchmark duration",
+    "exact_match_accuracy": "Exact-match accuracy",
+    "needle_retrieval_accuracy": "Needle-retrieval accuracy",
+    "complete_retrieval_accuracy": "Complete-retrieval accuracy",
 }
 
 
@@ -406,6 +415,69 @@ IMPORT_HISTORY_COLUMNS: tuple[str, ...] = (
     "final_status",
 )
 
+CONTEXT_RUN_COLUMNS: tuple[str, ...] = (
+    "id",
+    "context_run_id",
+    "source_identity",
+    "runtime_run_id",
+    "mode",
+    "status",
+    "model_name",
+    "dataset_fingerprint",
+    "generator_version",
+    "dataset_seed",
+    "planned_cases",
+    "attempted_cases",
+    "success_cases",
+    "skipped_cases",
+    "failed_cases",
+    "evaluated_cases",
+    "context_overflow_count",
+    "exact_match_accuracy",
+    "needle_retrieval_accuracy",
+    "complete_retrieval_accuracy",
+    "execution_success_rate",
+    "context_config",
+    "source_timestamps",
+    "normalized_started_at",
+    "normalized_completed_at",
+    "timezone_uncertainty",
+    "source_fingerprint",
+)
+
+CONTEXT_CASE_COLUMNS: tuple[str, ...] = (
+    "id",
+    "context_id",
+    "case_id",
+    "execution_id",
+    "target_prompt_tokens",
+    "needle_position",
+    "retrieval_mode",
+    "repetition",
+    "state",
+    "requested_prompt_tokens",
+    "actual_prompt_tokens",
+    "prompt_token_delta",
+    "tokenizer_available",
+    "exact_tokenization",
+    "configured_context",
+    "effective_context_capacity",
+    "context_budget_ok",
+    "skip_reason",
+    "actual_normalized_position",
+    "placement_deviation",
+    "position_verification",
+    "needle_correct",
+    "needle_expected",
+    "complete",
+    "exact_match",
+    "truncation_status",
+    "evaluation",
+    "error",
+    "error_classification",
+    "evidence_references",
+)
+
 # Columns whose stored value is a JSON-encoded payload. Used to decode rows
 # back into structured values for query output and exporters.
 JSON_COLUMNS: frozenset[str] = frozenset(
@@ -427,6 +499,8 @@ JSON_COLUMNS: frozenset[str] = frozenset(
         "config_counts",
         "overrides",
         "metrics_provenance",
+        "context_config",
+        "evaluation",
     }
 )
 
@@ -451,6 +525,8 @@ ENTITY_KIND_SAMPLE = "benchmark_sample"
 ENTITY_KIND_MATRIX = "matrix_run"
 ENTITY_KIND_MATRIX_CONFIG = "matrix_configuration"
 ENTITY_KIND_MATRIX_ATTEMPT = "matrix_attempt"
+ENTITY_KIND_CONTEXT = "context_run"
+ENTITY_KIND_CONTEXT_CASE = "context_case"
 
 
 def public_columns(columns: tuple[str, ...]) -> tuple[str, ...]:
@@ -461,8 +537,12 @@ def public_columns(columns: tuple[str, ...]) -> tuple[str, ...]:
 __all__ = [
     "BENCHMARK_RUN_COLUMNS",
     "BENCHMARK_SAMPLE_COLUMNS",
+    "CONTEXT_CASE_COLUMNS",
+    "CONTEXT_RUN_COLUMNS",
     "DEFAULT_DB_PATH",
     "ENTITY_KIND_BENCHMARK",
+    "ENTITY_KIND_CONTEXT",
+    "ENTITY_KIND_CONTEXT_CASE",
     "ENTITY_KIND_MATRIX",
     "ENTITY_KIND_MATRIX_ATTEMPT",
     "ENTITY_KIND_MATRIX_CONFIG",
