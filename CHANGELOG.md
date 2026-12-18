@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (BENCH-006: Context Benchmark)
+- Deterministic single- and multi-needle retrieval benchmark with no external
+  LLM judge; scoring is local string matching
+- Seeded synthetic dataset generation (`DatasetGenerator`) with a dedicated
+  RNG and a SHA-256 dataset fingerprint; no process-randomized hash
+- Unambiguous `XXXX-XXXX` needle identifiers and lowercase-only filler prose
+  that can never collide with planted records
+- Prompt assembly with token-budget fitting (bounded iterations) and derived
+  needle token offsets (`derived`, never `exact`)
+- Context-capacity validation (`validate_context_capacity`) and truncation
+  classification (`detect_truncation`) with defined precedence
+- `quick`/`standard`/`full` modes producing exactly 4/36/150 logical cases
+- `benchmark.context` YAML section, backward compatible with existing configs
+- CLI commands: `context validate`, `context plan`, `context run` +
+  `benchmark plan|run --suite context`
+- Results integration via schema v2 migration (additive `context_runs` and
+  `context_cases` tables); v1 databases upgrade in place
+- Context evidence import, query, list/show and idempotent re-import
+- 51 new automated tests (`tests/test_context.py`,
+  `tests/test_context_results.py`); 448 total (397 baseline + 51 new)
+- Feature documentation: docs/features/context-benchmark.md
+- Task documentation: docs/tasks/BENCH-006.md
+- Example configuration: configs/context.example.yaml
+
 ### Added
 - Runtime lifecycle management (BENCH-001)
 - LlamaCppRuntime: deterministic process lifecycle manager
