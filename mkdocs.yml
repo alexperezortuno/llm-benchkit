@@ -38,6 +38,7 @@ nav:
     - Runtime Lifecycle: "features/runtime-lifecycle.md"
     - Performance Benchmark: "features/performance-benchmark.md"
     - Configuration Matrix: "features/configuration-matrix.md"
+    - Context Benchmark: "features/context-benchmark.md"
     - Results and Reporting: "features/results-and-reporting.md"
     - Results Database: "features/results-database.md"
   - Development:
@@ -50,6 +51,7 @@ nav:
     - BENCH-002: "tasks/BENCH-002.md"
     - BENCH-004: "tasks/BENCH-004.md"
     - BENCH-005: "tasks/BENCH-005.md"
+    - BENCH-006: "tasks/BENCH-006.md"
 
 markdown_extensions:
   - admonition
