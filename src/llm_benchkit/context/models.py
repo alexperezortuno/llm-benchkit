@@ -165,7 +165,7 @@ class ContextConfig(BaseModel):
         return v
 
     @model_validator(mode="after")
-    def deduplicate_targets(self) -> "ContextConfig":
+    def deduplicate_targets(self) -> ContextConfig:
         seen: list[int] = []
         for value in self.target_prompt_tokens:
             if value not in seen:
@@ -174,7 +174,7 @@ class ContextConfig(BaseModel):
         return self
 
     @model_validator(mode="after")
-    def validate_multi_needle_count(self) -> "ContextConfig":
+    def validate_multi_needle_count(self) -> ContextConfig:
         if RetrievalMode.MULTI in self.retrieval_modes and self.multi_needle_count < 2:
             raise ValueError(
                 "multi_needle_count must be at least 2 when multi-needle retrieval is enabled"
@@ -546,6 +546,10 @@ class ContextResult:
 
 
 __all__ = [
+    "CONTEXT_MODE_DEFAULTS",
+    "DATASET_GENERATOR_VERSION",
+    "EVALUATION_VERSION",
+    "NORMALIZATION_POLICY",
     "CaseState",
     "ContextCase",
     "ContextCaseResult",
@@ -553,10 +557,6 @@ __all__ = [
     "ContextResult",
     "ContextRunStatus",
     "ContextStatistics",
-    "CONTEXT_MODE_DEFAULTS",
-    "DATASET_GENERATOR_VERSION",
-    "EVALUATION_VERSION",
-    "NORMALIZATION_POLICY",
     "Needle",
     "PositionVerification",
     "RetrievalMode",
